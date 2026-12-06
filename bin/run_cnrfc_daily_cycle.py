@@ -64,7 +64,10 @@ def main():
         from hydro_ops.wrf_hydro.nrt_schedule import require_nrt_publication
         require_nrt_publication(root, domain)
     configuration = json.loads((root / f'config/{domain}_nrt_daily.json').read_text())
-    if domain != 'cnrfc' and not args.test:
+    if configuration.get('canonical_handoff'):
+        from hydro_ops.wrf_hydro.nrt_schedule import require_nrt_publication
+        require_nrt_publication(root, domain, configuration)
+    if (domain != 'cnrfc' or configuration.get('canonical_handoff')) and not args.test:
         from hydro_ops.wrf_hydro.nrt_schedule import require_daily_acceptance
         require_daily_acceptance(root, domain, configuration)
     stream = root / f'nwm/runs/{domain}/nrt'
@@ -105,8 +108,8 @@ def main():
         if configuration.get('archive_gate'):
             gate = root / configuration['archive_gate']
         report['mask_sha256'] = json.loads(gate.read_text()).get('mask_sha256')
-        if domain == 'ucrb':
-            report['mask_sha256'] = json.loads((root/'nwm/static/domains/ucrb/manifest.json').read_text())['mask_sha256']
+        if domain == 'ucrb' or configuration.get('canonical_handoff'):
+            report['mask_sha256'] = json.loads((root/f'nwm/static/domains/{domain}/manifest.json').read_text())['mask_sha256']
         try:
             initial = Path(plan['initial_restart_dir'])
             cursor = start

@@ -33,6 +33,7 @@ from hydro_ops.forcing.operations import (
     discover_stage4_six_hour,
 )
 from hydro_ops.forcing.precipitation_cache import prepare as prepare_precipitation
+from hydro_ops.forcing.precipitation_day import require_precipitation_support
 from hydro_ops.forcing.source_selection import select_hourly_source
 from hydro_ops.forcing.window_cache import WindowCache
 
@@ -174,6 +175,7 @@ def baseline_plan(day, layout, config, *, end_hour=23, latest=False):
     start = utc_hours(day)[0] - timedelta(hours=5)
     for index in range(end_hour + 6 if latest else 30):
         candidates, quality = discover_precipitation_candidates(start + timedelta(hours=index), layout)
+        require_precipitation_support([start + timedelta(hours=index)], [candidates])
         paths.update(candidates.values())
         if quality:
             paths.add(quality)
@@ -455,7 +457,13 @@ class RecentNrt:
             persistent.publish(key, window, identity)
             timings.append({"stage": "persistent_window_store", "day": str(d), "seconds": time.monotonic() - started})
 
-    def produce_day(self, day, *, end_hour=23, latest=False):
+    def produce_day(self, day, *, end_hour=23, latest=False, baseline_latest=None):
+        # Constraint eligibility and precipitation context are independent.
+        # A complete native day can share the same full-context baseline as a
+        # neighboring constrained day without enabling the legacy constraints.
+        baseline_latest = latest if baseline_latest is None else baseline_latest
+        if end_hour != 23 and not baseline_latest:
+            raise ValueError('Partial publication requires latest-hour baseline context')
         retained = self.retain_legacy_constraint(day)
         if retained and not latest:
             return retained
@@ -464,7 +472,7 @@ class RecentNrt:
         prism = [] if latest else self.prism_paths(day)
         constrained = bool(prism) and all(p.is_file() for p in prism)
         required = [day + timedelta(days=i) for i in (-1, 0, 1)] if constrained else [day]
-        baselines = [self.baseline_day(d, end_hour=end_hour, latest=True) if latest
+        baselines = [self.baseline_day(d, end_hour=end_hour, latest=True) if baseline_latest
                      else self.baseline_day(d) for d in required]
         baseline_identities = [identity(p) for p, _ in baselines]
         inputs = publication_inputs(baselines, prism)
@@ -586,6 +594,12 @@ def run_cycle(root, work, start, end, as_of, *, output_root=None, baseline_root=
     """An exclusive recent-NRT writer; failures retain the previous daily files."""
     worker_started = datetime.now(UTC)
     state_root = state_root or root / "forcing/status/nrt-gfs"
+    if os.environ.get('HYDRO_OPS_ALIGNED_LIVE_PLAN'):
+        from hydro_ops.forcing.nrt_aligned_cycle import live_commissioning_plan
+        permit = live_commissioning_plan(root)
+        if (str(start) != permit['start'] or str(end) != permit['end']
+                or state_root.resolve() != (root/'forcing/status/nrt-gfs').resolve()):
+            raise ValueError('Live commissioning requires its exact interval and canonical cycle lock')
     state_root.mkdir(parents=True, exist_ok=True)
     report = {"policy": POLICY, "start": str(start), "end": str(end), "as_of": as_of.isoformat(),
               "status": "running", "job_id": os.environ.get("SLURM_JOB_ID"), "days": [], "errors": []}
@@ -610,10 +624,22 @@ def run_cycle(root, work, start, end, as_of, *, output_root=None, baseline_root=
             if record.get("status") == "passed" and record.get("published_identity") == identity(path):
                 accepted.append(day)
         days = publication_order(start, end, accepted)
-        days += backlog[:engine.config.get("maximum_old_replacement_days", 2)]
+        if os.environ.get('HYDRO_OPS_ALIGNED_LIVE_PLAN'):
+            report['deferred_replacement_backlog_days'] = [str(d) for d in backlog]
+        else:
+            days += backlog[:engine.config.get("maximum_old_replacement_days", 2)]
         selected_pipeline = pipeline or engine.config.get("revision_pipeline", "serial")
         report["revision_pipeline"] = selected_pipeline
-        if selected_pipeline == "staged_v1":
+        if selected_pipeline == "aligned_v1":
+            from hydro_ops.forcing.nrt_aligned_cycle import run_days
+            try:
+                def progress(stage):
+                    report["staged_progress"] = stage
+                    _atomic_json(state_root / "latest.json", report)
+                report["days"], report["staged_timings"] = run_days(engine, days, progress)
+            except (OSError, ValueError, RuntimeError, AssertionError, subprocess.CalledProcessError) as error:
+                report["errors"].append({"stage": "aligned_revision", "error": str(error)})
+        elif selected_pipeline == "staged_v1":
             from hydro_ops.forcing.nrt_staged import run_staged_days
             try:
                 def progress(stage):

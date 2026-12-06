@@ -71,7 +71,9 @@ def test_daily_latest_precedes_revisions_and_subsets(tmp_path, monkeypatch):
     assert '--dependency=afterok:1001' in submissions[1]
     assert '--revisions-only' in submissions[1][-1]
     assert calls[-1] == ['subset-sync', {'stream': 'nrt', 'frequency': 'hourly',
-                                       'after': '1001', 'partition': 'shared-128', 'account': ''}]
+                                       'after': '1001', 'partition': 'shared-128', 'account': '',
+                                       'require_success': True,
+                                       'extension_report': tmp_path / 'forcing/status/nrt-gfs/extension-1001.json'}]
 
 
 def test_forcing_only_daily_propagates_model_suppression(tmp_path, monkeypatch):

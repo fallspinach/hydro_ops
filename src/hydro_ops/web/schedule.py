@@ -1,5 +1,6 @@
 """Fail-closed daily web scheduling; initially render/plan only."""
 import json
+import os
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -16,6 +17,9 @@ def jobs_from_cycle(state):
               'ucrb': state.get('subdomain_model_cycles', {}).get('ucrb', {})}
     forcing = {'cnrfc': state.get('cnrfc_sync_job_id'),
                'ucrb': state.get('subdomain_sync_jobs', {}).get('ucrb')}
+    if state.get('forcing_state'):
+        models = {d: state.get('domains', {}).get(d, {}) for d in models}
+        forcing = {d: state.get('forcing_job') for d in models}
     jobs = {}
     for domain, model in models.items():
         if model.get('status') != 'submitted':
@@ -27,7 +31,7 @@ def jobs_from_cycle(state):
     return jobs
 
 
-def request_from_receipts(root, jobs):
+def request_from_receipts(root, jobs, forcing_state=None):
     """Select the common replay interval and latest accepted full web history."""
     root = Path(root)
     if set(jobs) != {'cnrfc', 'ucrb'}:
@@ -52,8 +56,11 @@ def request_from_receipts(root, jobs):
         raise ValueError('Accepted deployment identity mismatch')
     base = plan['source']
     (root / base).resolve().relative_to(root.resolve())
-    return {'test': True, 'start': str(first), 'end': str(last), 'jobs': jobs,
-            'base': base, 'history_base': base, 'acceptedDeployment': accepted['id']}
+    request = {'test': True, 'start': str(first), 'end': str(last), 'jobs': jobs,
+               'base': base, 'history_base': base, 'acceptedDeployment': accepted['id']}
+    if forcing_state:
+        request['forcing_state'] = str(forcing_state)
+    return request
 
 
 def submit_if_enabled(root, state, cycle_id):
@@ -79,14 +86,21 @@ def submit_if_enabled(root, state, cycle_id):
         if receipt.exists():
             return {'status': 'already_recorded', 'record': str(receipt.relative_to(root))}
         request = folder / 'jobs.json'
-        atomic_json(request, jobs)
-        dependencies = list(dict.fromkeys([str(cycle_id)] + [v for p in jobs.values() for v in p.values()]))
+        atomic_json(request, {'jobs': jobs, 'forcing_state': state['forcing_state']}
+                    if state.get('forcing_state') else jobs)
+        # Modern model submissions already gate successful forcing; do not
+        # reattach old forcing IDs that may have expired from slurmctld.
+        # B120/Yampa failures must not block the two web domains.
+        dependencies = list(dict.fromkeys(
+            [p['model'] for p in jobs.values()] if state.get('forcing_state') else
+            [str(cycle_id)] + [v for p in jobs.values() for v in p.values()]))
         command = ['sbatch', '--parsable', '--dependency=afterok:' + ':'.join(dependencies),
             '--kill-on-invalid-dep=yes', f'--chdir={root}',
             str(root / 'slurm/run_web_daily_plan.sh'), '--jobs', str(request), '--mode', config['mode']]
         atomic_json(receipt, {'status': 'submitting', 'command': command})
         try:
-            job = subprocess.check_output(command, cwd=root, text=True).strip().split(';')[0]
+            job = subprocess.check_output(command, cwd=root, text=True,
+                env={k: v for k, v in os.environ.items() if not k.startswith('SBATCH_')}).strip().split(';')[0]
             if not job.isdecimal():
                 raise ValueError('Invalid sbatch response')
         except BaseException:

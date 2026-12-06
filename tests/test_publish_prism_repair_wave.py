@@ -79,6 +79,25 @@ def test_parallel_month_locks_exclude_overlap_and_external_writer(publisher, tmp
             fcntl.flock(external, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+def test_month_lock_wait_is_bounded_and_can_recover(publisher, tmp_path):
+    from threading import Timer
+    for domain in ('conus', *publisher.DOMAINS):
+        (tmp_path / f'forcing/outputs/{domain}').mkdir(parents=True)
+    with ExitStack() as owner:
+        publisher.acquire_locks(owner, tmp_path, date(1981, 9, 1), date(1981, 9, 30))
+        with ExitStack() as contender, pytest.raises(BlockingIOError):
+            publisher.acquire_locks(contender, tmp_path, date(1981, 9, 1),
+                                    date(1981, 9, 30), timeout_seconds=.02)
+        release = Timer(.02, owner.close)
+        release.start()
+        try:
+            with ExitStack() as contender:
+                publisher.acquire_locks(contender, tmp_path, date(1981, 9, 1),
+                                        date(1981, 9, 30), timeout_seconds=.1)
+        finally:
+            release.join()
+
+
 @pytest.mark.parametrize('historical_envelope', [True, False])
 def test_publish_day_recovers_after_subset_failure(publisher,tmp_path,monkeypatch,historical_envelope):
     from hydro_ops.forcing.rain_repair_writer import digest

@@ -85,18 +85,9 @@ def test_cron_template_uses_wrapper():
         for line in (ROOT / "cron/hydro_ops.crontab").read_text().splitlines()
         if line and line[0].isdigit()
     ]
-    # Monthly Retro is deliberately paused during forcing-only recommissioning.
-    assert len(entries) == 8
-    assert not any('--cycle monthly-retro ' in line for line in entries)
-    assert any(line.startswith('15 19 * * * ') and '--selection cdec-swe' in line
-               and '--optimized-coordinator' in line and '--swe-resolutions daily monthly' in line
-               for line in entries)
-    assert any(line.startswith('0 19 * * * ') and '--selection cdec-fnf' in line
-               for line in entries)
-    assert any(line.startswith('30 19 * * * ') and '--usgs-scope regional' in line for line in entries)
-    assert any(line.startswith('0 21 * * 0 ') and '--usgs-scope remainder' in line for line in entries)
-    assert any(line.startswith('0 18 * * * ') and
-               'submit_stage4_revision_monitor.py --until 2026-11-30' in line
+    # Daily and six-hourly forcing activation leaves other schedules paused.
+    assert len(entries) == 2
+    assert all(('--skip-model-runs' in line) == ('--cycle six-hourly ' in line)
                for line in entries)
     assert not any('bin/submit_cnrfc_sync.py' in line for line in entries)
     assert all("bin/run_cron.sh " in line and "conda run" not in line for line in entries)

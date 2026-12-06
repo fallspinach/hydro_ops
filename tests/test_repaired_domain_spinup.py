@@ -39,6 +39,16 @@ def test_warm_settings():
     assert land['RESTART_FILENAME_REQUESTED'] == "'/land'"
 
 
+@pytest.mark.parametrize('name', ['../old', '/absolute', '', 'a/b', '.'])
+def test_campaign_rejects_unsafe_paths(name):
+    with pytest.raises(runner.argparse.ArgumentTypeError):
+        runner.campaign_name(name)
+
+
+def test_campaign_names_remain_distinct():
+    assert runner.campaign_name('aligned_fourfield_spinup_v1') != runner.CAMPAIGN
+
+
 def test_snapshot_rejects_stale_receipt(tmp_path):
     source = tmp_path / 'source/1981/01/19810101.LDASIN_DOMAIN1'
     source.parent.mkdir(parents=True)

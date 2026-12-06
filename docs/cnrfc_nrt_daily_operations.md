@@ -346,3 +346,98 @@ October 5–November 9 (36 dates). See the
 Once those revisions are published, require an explicit rewind to October 4 or
 an earlier paired checkpoint, with a freshly pinned forcing snapshot. Do not
 resume model cron merely because the 41-day runner test passed.
+
+## Aligned-archive daily recommissioning — December 2026
+
+The repaired four-domain NRT archive ends November 18, 2026 00 UTC. Its eight
+accepted simulation segments per domain reference 222 forcing collections;
+initial identity comparison found no changes, so no earlier replay is needed.
+The older `nrt-daily/latest.json` and activation settings still refer to the
+pre-repair campaigns. A configured `canonical_handoff` now binds the repaired
+history report, domain mask and promotion evidence. The planner uses the later
+of this accepted handoff and subsequent complete daily publication, without
+ignoring incomplete/failed publication journals.
+
+Scope: metadata/preflight, two-day November 18–20 restart/publication tests for
+all four domains, then automatic acceptance-dependent catch-up from November 18
+to the newest common accepted midnight selected at submission. Use 96 MPI ranks
+for CNRFC, 64 for UCRB and 32 each for B120/Yampa (224 total if concurrent),
+2 GB/rank and 120 GB scratch on shared-128. Test ceilings are two hours; catch-up
+ceilings four hours. No numerical physics, executable, mask or forcing changes.
+Keep `rst_typ=1`, daily paired checkpoints, daily LDASOUT, hourly/daily CHRTOUT,
+immutable forcing snapshots and transactional publication with recoverable old
+files. No baseline/output/restart deletion is authorized by this commissioning.
+
+Preflight rechecks the historical forcing identities, canonical terminal output,
+restart pair, all new forcing receipts and endpoint timestamps before model work.
+Each domain's successful test unlocks only that domain's catch-up; failures must
+not silently retry or invalidate independent progress. Final review checks both
+test and catch-up publication transactions. Changed forcing after a snapshot is
+recorded for the next replay, not allowed to mutate a running model's inputs.
+The canonical daily runner remains the only execution path; historical campaign
+wrappers are not used as a second operational runner.
+
+The aligned daily forcing coordinator now has a model-launch hook dependent on
+both its completed acceptance controller and successful latest-hour subsetting.
+The launcher checks accepted campaign state, retains once-per-day/domain locking
+and independently reports domain submission failures. Six-hourly and monthly
+cycles do not use this hook. Installed daily/six-hourly cron rows still explicitly
+pass `--skip-model-runs`; completing commissioning does not remove that flag or
+enable model/web operations without the final activation step.
+
+Submitted commissioning chain: preflight **5670108**; CNRFC test/catch-up
+**5670109/5670110** (96 ranks), UCRB **5670111/5670112** (64), B120
+**5670113/5670114** (32), and Yampa **5670115/5670116** (32). Each catch-up depends
+only on its own successful test, which depends on successful preflight. Final
+review **5670117** runs after all branches terminate. Test interval is November
+18–20; live catch-up interval November 18–December 4 00 UTC. Preflight was held
+only while recording exact dependent job IDs, then released. Workspace:
+`nwm/status/daily-recommission-20261204/`. Preflight preserves original configs,
+records repaired handoff evidence and selects the new per-domain test/catch-up
+gates. Original simulation evidence is retained, and routine cron still passes
+`--skip-model-runs`. Full tests: 1,382 passed, four skipped; additional scheduler
+dependency test passed; Ruff and diff checks passed. Submission is not acceptance.
+
+Recommissioning follow-up (2026-12-04): CNRFC and UCRB passed the
+restart-continuation tests and published November 18–December 4 catch-ups,
+including 16 daily checkpoint pairs each. Catch-up runtimes were 10m45s and
+6m09s respectively. B120/Yampa stopped before simulation because an additional
+legacy handoff flag was still required after their modern handoff had passed.
+The runner now uses the modern handoff consistently, preserving required pinned
+snapshots and the independent archive gate. Focused regression checks: 26 passed.
+Only the failed branches were resubmitted: B120 test/catch-up 5670234/5670235,
+Yampa 5670236/5670237, followed by combined review 5670238. Previously accepted
+CNRFC/UCRB results are reused. Original plans/configurations and the failed
+review remain preserved in the commissioning workspace. Routine model activation
+remains paused pending acceptance of all four domains.
+
+Daily model operations re-enabled after combined review 5670238 passed for all
+four domains. B120/Yampa catch-ups 5670235/5670237 published through December 4,
+2026 00 UTC in 3m33s/1m11s, each with 16 daily checkpoint pairs. The login1 daily
+02:30 UTC forcing cron entry now permits the acceptance-gated model launcher;
+six-hourly forcing retains `--skip-model-runs`. CNRFC/UCRB/B120/Yampa request
+96/64/32/32 MPI ranks, respectively, with an 11-day replay and daily restart
+checkpoints. The launcher waits for both daily forcing acceptance and latest-hour
+subsetting, and domains retain independent locks and publication gates. This
+schedule change applies to newly launched cycles; the already-running daily
+cycle retains its original model-skip setting. Monthly and other paused cron
+entries are unchanged.
+
+
+### Completed forcing dependencies (December 2026)
+
+The aligned daily launcher checks accepted forcing receipts before submitting
+models. The model scheduler also checks SLURM accounting: dependencies recorded
+as `COMPLETED` with exit code `0:0` are recorded in the submission receipt and
+removed from the new SLURM dependency list. Live or not-yet-accounted jobs retain
+`afterok`; failed prerequisites stop submission. This avoids referencing completed
+jobs that have expired from SLURM's live job table while a slower sibling ran.
+Inherited `SBATCH_*` settings are excluded from model and raster submissions.
+The modern raster job depends on the exact CNRFC/UCRB model jobs, which already
+gate forcing success; it does not repeat stale forcing dependencies. Input and
+publication receipt checks still run before model and web publication.
+
+For a rejected submission, inspect accounting and the queue before retrying.
+Preserve the failed per-day receipt as evidence before clearing the deduplication
+record; do not automatically clear uncertain submissions that might have created
+a job. Accepted forcing processing does not need repeating for this failure.

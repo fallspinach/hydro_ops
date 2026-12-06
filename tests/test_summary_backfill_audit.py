@@ -158,3 +158,20 @@ def test_audit_identity_and_acceptance_required(tmp_path):
     source.write_bytes(b"changed")
     with pytest.raises(ValueError, match="audit"):
         backfill.audited(source)
+def test_parallel_months_exclude_overlap_and_legacy_year_writers(tmp_path):
+    from datetime import date
+
+    a, b = date(1991, 1, 1), date(1991, 2, 1)
+    with backfill.publication_locks(tmp_path, a, a, parallel_months=True):
+        with backfill.publication_locks(tmp_path, b, b, parallel_months=True):
+            pass
+        with pytest.raises(BlockingIOError), backfill.publication_locks(
+                tmp_path, a, a, parallel_months=True):
+            pass
+        with pytest.raises(BlockingIOError), backfill.publication_locks(tmp_path, a, b, True):
+            pass
+    with (backfill.publication_locks(tmp_path, a, b, True), pytest.raises(BlockingIOError),
+          backfill.publication_locks(tmp_path, b, b, parallel_months=True)):
+        pass
+    with pytest.raises(ValueError), backfill.publication_locks(tmp_path, a, b, parallel_months=True):
+        pass

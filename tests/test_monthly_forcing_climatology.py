@@ -58,8 +58,13 @@ def test_end_to_end(tmp_path):
                     v.units = unit
                     v[:] = [[[year - 1900, -9999.]]]
             s = path.stat()
+            parent = tmp_path/'conus'/path.name
+            parent.parent.mkdir(exist_ok=True)
+            parent.write_bytes(b'parent fixture')
+            ps = parent.stat()
             Path(str(path) + '.subset.json').write_text(json.dumps({
-                'status': 'passed', 'output_identity': [s.st_ino, s.st_size, s.st_mtime_ns]}))
+                'status': 'passed', 'output_identity': [s.st_ino, s.st_size, s.st_mtime_ns],
+                'source': str(parent), 'source_identity': [ps.st_ino, ps.st_size, ps.st_mtime_ns]}))
     output = tmp_path / 'result'
     subprocess.run([sys.executable, 'bin/produce_monthly_forcing_climatology.py',
                     '--domain', 'cnrfc', '--project-root', str(tmp_path),
@@ -69,3 +74,10 @@ def test_end_to_end(tmp_path):
         assert ds['T2D'].shape == (12, 100, 1, 2)
         assert (ds['T2D_sample_count'][:, 0, 0] == 46).all()
         assert ds['RAINRATE'][:, :, 0, 1].mask.all()
+    parent.write_bytes(b'new parent revision')
+    rejected = tmp_path/'rejected'
+    result = subprocess.run([sys.executable, 'bin/produce_monthly_forcing_climatology.py',
+                             '--domain', 'cnrfc', '--project-root', str(tmp_path),
+                             '--output-dir', str(rejected)], capture_output=True, check=False)
+    assert result.returncode != 0
+    assert 'predates current CONUS' in json.loads((rejected/'report.json').read_text())['error']

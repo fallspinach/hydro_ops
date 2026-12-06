@@ -25,7 +25,10 @@ from hydro_ops.forcing.operations import (
 )
 from hydro_ops.forcing.physics import lambert_grid_x_angle, rotate_grid_to_earth
 from hydro_ops.forcing.precipitation import CNRFC_STAGE4_POLICY_START
-from hydro_ops.forcing.precipitation_day import process_precipitation_day
+from hydro_ops.forcing.precipitation_day import (
+    process_precipitation_day,
+    require_precipitation_support,
+)
 from hydro_ops.forcing.radiation_wind_hour import _write_output as write_radiation_output
 from hydro_ops.forcing.source_selection import SelectedSource, select_hourly_source
 from hydro_ops.forcing.static_validation import StaticValidation, validate_terrain_bundle
@@ -295,6 +298,7 @@ def produce_complete_day(
         discover_precipitation_candidates(valid, layout) for valid in precipitation_times
     ]
     candidate_hours = [item[0] for item in candidates_and_quality]
+    require_precipitation_support(precipitation_times, candidate_hours)
     quality_hours = [item[1] for item in candidates_and_quality]
     products = set().union(*(set(item) for item in candidate_hours))
     precipitation_weights = {

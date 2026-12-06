@@ -25,7 +25,7 @@ def command(root, stream, frequency, partition, account, dependencies):
 
 
 def submit(root: Path, *, stream='nrt', frequency='all', after=None, partition=None, account=None,
-           require_success=False):
+           require_success=False, extension_report=None):
     from hydro_ops.cnrfc_domain import migration_state
     if migration_state(root).get('blocked'):
         print(json.dumps({'status': 'disabled_cnrfc_grid_migration'}), flush=True)
@@ -55,6 +55,10 @@ def submit(root: Path, *, stream='nrt', frequency='all', after=None, partition=N
             if previous:
                 dependency += ',afterany:'+':'.join(previous)
             args.insert(1, '--dependency='+dependency)
+        if extension_report is not None:
+            if stream != 'nrt' or not require_success:
+                raise ValueError('Latest-hour propagation requires a successful NRT parent')
+            args += ['--extension-report', str(extension_report)]
         job = subprocess.check_output(args, cwd=root, text=True).strip().split(';')[0]
         if not re.fullmatch(r'\d+', job):
             raise RuntimeError(f'Unexpected sbatch response: {job}')

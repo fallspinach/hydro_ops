@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack
 from pathlib import Path
 
 from subset_nwm_forcing import subset
@@ -140,6 +141,28 @@ def process_retry(task):
     return result
 
 
+
+def extension_tasks(root, report_path, scratch):
+    """Propagate only accepted extension days, using the aligned CONUS crop provenance."""
+    from datetime import date
+
+    from hydro_ops.forcing.aligned_daily_plan import accepted_prefix_hours
+    from hydro_ops.forcing.nrt_cycle import day_path
+
+    report = json.loads(report_path.read_text())
+    if report.get('status') != 'passed':
+        raise ValueError('Latest-hour extension is not accepted')
+    tasks = []
+    parent = root / 'forcing/outputs/conus'
+    for day in sorted({date.fromisoformat(r['day']) for r in report['days']}):
+        source = day_path(parent / 'nrt/hourly', day)
+        accepted_prefix_hours(source)
+        for domain in ('ucrb', 'b120', 'yampa'):
+            mask = root / f'nwm/static/domains/{domain}/parameters/domain_masks.nc'
+            target = root / f'forcing/outputs/{domain}' / source.relative_to(parent)
+            tasks.append((source, target, mask, digest(mask), scratch, identity(source)))
+    return tasks
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workers', type=int, default=16)
@@ -148,6 +171,7 @@ def main():
     parser.add_argument('--stream', choices=('all', 'retro', 'nrt'), default='all')
     parser.add_argument('--frequency', choices=('all', 'hourly', 'daily', 'monthly'), default='all')
     parser.add_argument('--incremental', action='store_true', help='Operational synchronization report and bounded source-race retries')
+    parser.add_argument('--extension-report', type=Path, help='Also propagate accepted newest hours to UCRB, B120 and Yampa')
     parser.add_argument('--migration-test', action='store_true', help='Explicit post-promotion validation only')
     args = parser.parse_args()
     if args.workers < 1:
@@ -171,13 +195,20 @@ def main():
     if shutil.disk_usage(args.scratch).free < 20 * 1024**3:
         raise RuntimeError('Less than 20 GiB free scratch')
     output.mkdir(parents=True, exist_ok=True)
-    with (output / '.subset-pilot.lock').open('a') as lock:
+    with ExitStack() as stack, (output / '.subset-pilot.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         campaign = root / 'forcing/status/cnrfc' / (('sync-' if args.incremental else 'backfill-') + os.environ['SLURM_JOB_ID'])
         campaign.mkdir(parents=True, exist_ok=False)
         mask_hash = digest(mask)
         tasks = [(path, output / path.relative_to(parent), mask, mask_hash,
                   args.scratch, identity(path)) for path in paths]
+        if args.extension_report:
+            if args.stream != 'nrt':
+                raise ValueError('Extension propagation is NRT only')
+            for domain in ('ucrb', 'b120', 'yampa'):
+                domain_lock = stack.enter_context((root / f'forcing/outputs/{domain}/.subset.lock').open('a'))
+                fcntl.flock(domain_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            tasks.extend(extension_tasks(root, args.extension_report, args.scratch))
         atomic_json(campaign / 'plan.json', {'counts': counts, 'mask_sha256': mask_hash,
                     'sources': [{'path': str(task[0]), 'identity': task[-1]} for task in tasks]})
         started = time.monotonic()

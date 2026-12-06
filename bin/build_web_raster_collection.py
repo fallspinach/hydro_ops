@@ -32,8 +32,32 @@ from hydro_ops.forcing.web_rasters import (
 from hydro_ops.wrf_hydro.climatology import PERCENTILES, percentile_rank, statistics
 
 ROOT = Path(__file__).resolve().parents[1]
-TABLES = {'cnrfc': (5260669, 5263647), 'ucrb': (5260677, 5263648)}
+TABLES = {'cnrfc': (5566084, 5566087), 'ucrb': (5566090, 5566093)}
+MODEL_CAMPAIGN = 'aligned_fourfield_retro_v1'
 PILOT_DAYS = ['2015-04-01', '2023-04-01', '2025-09-30', '2025-12-13', '2026-04-12', '2026-09-15']
+
+
+def source_directory(root, product, domain, stream, resolution):
+    base = Path(root)/f'{product}/outputs/{domain}/{stream}'
+    if product == 'nwm' and stream == 'retro':
+        base /= MODEL_CAMPAIGN
+    return base/resolution
+
+
+def model_acceptance(root, domain, day):
+    runs = Path(root)/f'nwm/runs/{domain}/retro/{MODEL_CAMPAIGN}'
+    expected = source_directory(root, 'nwm', domain, 'retro', 'daily').parent.resolve()
+    candidates = [runs/f'{day:%Y%m}'/'accepted.json', *sorted(runs.glob(f'{day:%Y%m}*-*/accepted.json'))]
+    for path in candidates:
+        if not path.exists():
+            continue
+        accepted = json.loads(path.read_text())
+        if (accepted.get('passed') is True and accepted.get('stream') == 'retro'
+                and Path(accepted['outputs']).resolve() == expected
+                and datetime.fromisoformat(accepted['start']).date() <= day
+                and day+timedelta(days=1) <= datetime.fromisoformat(accepted['end']).date()):
+            return path
+    raise ValueError(f'No accepted current-campaign daily output: {domain} {day}')
 
 
 def next_month(day):
@@ -71,7 +95,7 @@ def plan(output, start, end, smoke=False, pilot_v3=False, collection_v4=False, e
     for domain, (tile_job, month_job) in TABLES.items():
         tile_path = ROOT/f'nwm/status/{domain}/climatology/tiles-{tile_job}/acceptance.json'
         accepted = json.loads(tile_path.read_text())
-        if accepted['status'] != 'passed' or accepted['source_model_campaign'] != 'repaired_rain_retro_v1':
+        if accepted['status'] != 'passed' or accepted['source_model_campaign'] != MODEL_CAMPAIGN:
             raise ValueError('Corrected accepted climatology required')
         paths = [tile_path, ROOT/f'nwm/static/domains/{domain}/masks/{domain}_masks.nc',
                  ROOT/f'web/publications/pilot-5268948/{domain}/family.json']
@@ -95,7 +119,7 @@ def plan(output, start, end, smoke=False, pilot_v3=False, collection_v4=False, e
             for product in ('forcing', 'nwm'):
                 for stream in ('retro', 'nrt'):
                     for resolution in (('daily', 'monthly') if product == 'forcing' else ('daily',)):
-                        directory = ROOT/f'{product}/outputs/{domain}/{stream}/{resolution}'
+                        directory = source_directory(ROOT, product, domain, stream, resolution)
                         suffix = 'LDASIN_DOMAIN1' if product == 'forcing' else 'LDASOUT_DOMAIN1'
                         candidates = (directory/f'{current:%Y/%m}').glob(f'*.{suffix}.daily') if resolution == 'daily' else (directory/f'{current:%Y}').glob(f'{current:%Y%m}.{suffix}.monthly')
                         for p in sorted(candidates):
@@ -105,6 +129,9 @@ def plan(output, start, end, smoke=False, pilot_v3=False, collection_v4=False, e
                                 continue
                             if pilot_v3 and resolution == 'daily' and str(day) not in PILOT_DAYS:
                                 continue
+                            if product == 'nwm' and stream == 'retro':
+                                acceptance = model_acceptance(ROOT, domain, day)
+                                pins[str(acceptance.relative_to(ROOT))] = identity(acceptance)
                             pins[str(p.relative_to(ROOT))] = identity(p)
                             items.append({'source': str(p.relative_to(ROOT)), 'product': product,
                                 'stream': stream, 'resolution': resolution, 'date': str(day)})
@@ -127,7 +154,8 @@ def plan(output, start, end, smoke=False, pilot_v3=False, collection_v4=False, e
                   'model': 'WRF-Hydro 5.4.0 with Hydro Ops daily I/O and local configuration; not an unmodified operational NOAA NWM forecast'}
     write(output/'plan.json', {'start': str(start), 'end': str(end), 'tasks': tasks, 'pins': pins,
         'pilotV3': pilot_v3 or collection_v4, 'collectionV4': collection_v4, 'processing': processing,
-        'exclusiveStreams': exclusive_streams,
+        'exclusiveStreams': exclusive_streams, 'climatologyTables': TABLES,
+        'retroModelCampaign': MODEL_CAMPAIGN,
         'requestedDailyDates': [str(start+timedelta(days=i)) for i in range((end-start).days+1)] if collection_v4 else PILOT_DAYS if pilot_v3 else None,
         'createdAt': datetime.now(UTC).isoformat(), 'modelCaveat': 'Existing accepted-run snapshots; recent forcing revisions are not necessarily reflected in model states. No model reruns performed for this collection.'})
     palettes = legends_v3() if pilot_v3 or collection_v4 else legends()
@@ -156,7 +184,7 @@ def worker(output, task_id):
                 raise ValueError('Publisher code changed after planning')
     task = spec['tasks'][task_id]
     domain = task['domain']
-    tile_job, month_job = TABLES[domain]
+    tile_job, month_job = spec['climatologyTables'][domain]
     grid_path = ROOT/f'forcing/outputs/{domain}/retro/daily/2023/04/20230401.LDASIN_DOMAIN1.daily'
     checked(grid_path, spec)
     with netCDF4.Dataset(grid_path) as ds:

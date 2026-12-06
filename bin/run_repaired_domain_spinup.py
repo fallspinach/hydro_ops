@@ -6,6 +6,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -89,7 +90,14 @@ def snapshot_forcing(forcing, snapshot, begin, stop):
     return records
 
 
-def run(root, domain, year):
+def campaign_name(value):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', value):
+        raise argparse.ArgumentTypeError('Campaign must be a simple directory name')
+    return value
+
+
+def run(root, domain, year, campaign=CAMPAIGN):
+    campaign = campaign_name(campaign)
     if domain not in GATES or not 1981 <= year <= 1985:
         raise ValueError('Only approved four-domain 1981–1985 spin-up is authorized')
     gate = root / f'nwm/outputs/{domain}/tests/repaired-spinup-{GATES[domain]}/acceptance.json'
@@ -105,8 +113,8 @@ def run(root, domain, year):
                  'parameters': digest(domain_root / 'parameter_acceptance.json'),
                  'templates': {name: digest(template / name) for name in TABLES},
                  'gate': digest(gate)}
-    runs = root / 'nwm/runs' / domain / 'retro' / CAMPAIGN
-    restarts = root / 'nwm/restarts' / domain / 'retro' / CAMPAIGN
+    runs = root / 'nwm/runs' / domain / 'retro' / campaign
+    restarts = root / 'nwm/restarts' / domain / 'retro' / campaign
     runs.mkdir(parents=True, exist_ok=True)
     with (runs / 'production.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -204,5 +212,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('domain', choices=tuple(GATES))
     parser.add_argument('year', type=int, choices=range(1981, 1986))
+    parser.add_argument('--campaign', type=campaign_name, default=CAMPAIGN)
     args = parser.parse_args()
-    run(Path(os.environ['HYDRO_OPS_PROJECT_ROOT']), args.domain, args.year)
+    run(Path(os.environ['HYDRO_OPS_PROJECT_ROOT']), args.domain, args.year, args.campaign)

@@ -25,8 +25,42 @@ def test_unrepaired_boundary_excludes_final_day_and_month(tmp_path):
     assert any(p.name.startswith('19901230') for p in paths)
 
 
-@pytest.mark.parametrize('year,end', [(1980, None), (1990, date(1991, 1, 1)),
+def test_month_only_subset_does_not_revisit_earlier_months(tmp_path):
+    paths = module.selected_paths(tmp_path, 1988, date(1988, 2, 29), date(1988, 2, 1))
+    assert len(paths) == 30
+    assert all(p.name.startswith('198802') for p in paths)
+    partial = module.selected_paths(tmp_path, 1988, date(1988, 2, 29), date(1988, 2, 2))
+    assert len(partial) == 28
+    assert not any(p.name.endswith('.monthly') for p in partial)
+
+
+def test_subset_start_must_be_in_owned_year(tmp_path):
+    with pytest.raises(ValueError):
+        module.selected_paths(tmp_path, 1988, start=date(1987, 12, 1))
+
+
+def test_archive_start_boundary_summary(tmp_path):
+    paths = module.selected_paths(tmp_path, 1980, date(1980, 12, 31), date(1980, 12, 1))
+    assert len(paths) == 32
+    assert all(p.name.startswith('198012') for p in paths)
+
+
+@pytest.mark.parametrize('year,end', [(1978, None), (1990, date(1991, 1, 1)),
                                      (1990, date(1989, 12, 31))])
 def test_reject_invalid_ranges(tmp_path, year, end):
     with pytest.raises(ValueError):
         module.selected_paths(tmp_path, year, end)
+def test_month_locks_allow_disjoint_months_but_exclude_year_writer(tmp_path):
+    a, b = date(1991, 1, 1), date(1991, 2, 1)
+    with module.month_ownership(tmp_path, 1991, a, a, True):
+        with module.month_ownership(tmp_path, 1991, b, b, True):
+            pass
+        with pytest.raises(BlockingIOError), module.month_ownership(tmp_path, 1991, a, a, True):
+            pass
+        with pytest.raises(BlockingIOError), module.month_ownership(tmp_path, 1991, None, None):
+            pass
+    with (module.month_ownership(tmp_path, 1991, None, None),
+          pytest.raises(BlockingIOError), module.month_ownership(tmp_path, 1991, b, b, True)):
+        pass
+    with pytest.raises(ValueError), module.month_ownership(tmp_path, 1991, a, b, True):
+        pass

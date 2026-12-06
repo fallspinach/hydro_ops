@@ -4,7 +4,7 @@ import copy
 import json
 import os
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import build_web_raster_collection as renderer
@@ -37,7 +37,7 @@ def reusable(rows, item, pin, source):
     return all(r['sourceSha256'] == checksum for r in rows)
 
 
-def prepare(base, output, start, end, force_dates, receipts):
+def prepare(base, output, start, end, force_dates, receipts, *, full_rebuild=False):
     if read(base / 'acceptance.json')['status'] != 'passed':
         raise ValueError('Accepted parent required')
     # Resolve the immutable pre-display renderer plan (v6 references v5).
@@ -54,21 +54,24 @@ def prepare(base, output, start, end, force_dates, receipts):
     receipt_pins = {}
     for path in receipts:
         path = path.resolve()
-        if path.name == 'latest.json' or read(path).get('status') not in ('passed', 'complete'):
+        if path.name == 'latest.json' or read(path).get('status') not in ('passed', 'complete', 'completed'):
             raise ValueError('Job-specific successful upstream receipt required')
         receipt_pins[str(path.relative_to(ROOT))] = digest(path)
-    renderer.plan(output / 'render', start, end, collection_v4=True, exclusive_streams=True)
+    # Monthly maps represent the entire month even when the daily replay starts
+    # mid-month. Use the unchanged renderer, then narrow only daily records.
+    renderer.plan(output / 'render', start.replace(day=1), end, collection_v4=True, exclusive_streams=True)
     spec = read(output / 'render/plan.json')
+    trim_daily_window(spec, start, end)
     selected_sources = {item['source'] for task in spec['tasks'] for item in task['items']}
     for name, pin in spec['pins'].items():
-        if name in selected_sources or name.startswith(('forcing/outputs/', 'nwm/outputs/')):
+        if name in selected_sources or name.startswith(('forcing/outputs/', 'nwm/outputs/', 'nwm/runs/')):
             continue
-        if old_spec['pins'].get(name) != pin:
+        if not full_rebuild and old_spec['pins'].get(name) != pin:
             raise ValueError('Static/climatology inputs changed; explicit full rebuild required')
     old_assets, reused, tasks = {}, [], []
     for domain in renderer.TABLES:
         family = read(base / domain / 'family.json')
-        if family['processing']['codeSha256'] != spec['processing']['codeSha256']:
+        if not full_rebuild and family['processing']['codeSha256'] != spec['processing']['codeSha256']:
             raise ValueError('Renderer changed; explicit full rebuild required')
         old_assets[domain] = {}
         for row in read(base / domain / 'availability.json')['assets']:
@@ -78,7 +81,7 @@ def prepare(base, output, start, end, force_dates, receipts):
         for item in task['items']:
             rows = old_assets[task['domain']].get(key(item), [])
             pin = spec['pins'][item['source']]
-            if item['date'] not in force_dates and reusable(rows, item, pin, ROOT / item['source']):
+            if not full_rebuild and item['date'] not in force_dates and reusable(rows, item, pin, ROOT / item['source']):
                 for original in rows:
                     row = copy.deepcopy(original)
                     row['sourceIdentity'] = portable_identity(pin)
@@ -96,9 +99,27 @@ def prepare(base, output, start, end, force_dates, receipts):
         'base': str(base.relative_to(ROOT)), 'pins': pins, 'upstreamReceipts': receipt_pins,
         'renderPlanSha256': digest(output / 'render/plan.json'),
         'reused': reused, 'tasks': len(tasks), 'changedSources': sum(len(t['items']) for t in tasks),
-        'forcedDates': sorted(force_dates), 'start': str(start), 'end': str(end)})
+        'fullRebuild': full_rebuild, 'forcedDates': sorted(force_dates), 'start': str(start), 'end': str(end)})
     print(json.dumps({'tasks': len(tasks), 'reusedImages': len(reused),
                       'changedSources': sum(len(t['items']) for t in tasks)}))
+
+
+def trim_daily_window(spec, start, end):
+    """Retain complete-month selections while bounding daily replay and pins."""
+    removed = set()
+    for task in spec['tasks']:
+        kept = []
+        for item in task['items']:
+            if item['resolution'] == 'daily' and not str(start) <= item['date'] <= str(end):
+                removed.add(item['source'])
+            else:
+                kept.append(item)
+        task['items'] = kept
+    spec['tasks'] = [t for t in spec['tasks'] if t['items']]
+    for source in removed:
+        spec['pins'].pop(source, None)
+    spec['start'] = str(start)
+    spec['requestedDailyDates'] = [str(start + timedelta(days=n)) for n in range((end-start).days+1)]
 
 
 def checked(output):
@@ -224,6 +245,7 @@ def assemble(output):
         cov = coverage(rows, requests, date.fromisoformat(cycle['end']))
         if cov['gaps']:
             raise ValueError('Incomplete requested coverage')
+        family['processing'] = spec['processing']
         family.update(revision=output.name, publishedAt=datetime.now(UTC).isoformat(),
             publication='Ordered in-place payload, metadata, then catalog updates; short mixed-version interval permitted.')
         for name, value in [('availability.json', {'assets': rows}), ('family.json', family),
@@ -257,6 +279,7 @@ if __name__ == '__main__':
     parser.add_argument('--base', type=Path)
     parser.add_argument('--start', type=date.fromisoformat)
     parser.add_argument('--end', type=date.fromisoformat)
+    parser.add_argument('--full-rebuild', action='store_true', help='Rerender every selected source after an explicit climatology/code cutover')
     parser.add_argument('--force-date', action='append', default=[])
     parser.add_argument('--upstream-receipt', type=Path, action='append', default=[])
     parser.add_argument('--task', type=int, default=int(os.environ.get('SLURM_ARRAY_TASK_ID', '0')))
@@ -265,7 +288,7 @@ if __name__ == '__main__':
         if not args.base or not args.start or not args.end or args.start > args.end:
             parser.error('Valid --base, --start and --end required')
         prepare(args.base.resolve(), args.output.resolve(), args.start, args.end,
-                set(args.force_date), args.upstream_receipt)
+                set(args.force_date), args.upstream_receipt, full_rebuild=args.full_rebuild)
     elif args.action == 'worker':
         worker(args.output.resolve(), args.task)
     else:

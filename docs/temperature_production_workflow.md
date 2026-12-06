@@ -66,7 +66,23 @@ PRISM uses a day-ending convention. A PRISM grid labeled date `D` represents the
 ```
 
 The boundary convention for selecting hourly samples must be defined once and tested so that a
-sample exactly at 1200 UTC is not assigned to two days. PRISM `tmean` is derived as:
+sample exactly at 1200 UTC is not assigned to two days.
+
+**Endpoint-policy decision, 2026-11-17:** the repair/new-production convention is
+right-closed hourly sampling: **D−1 13 UTC through D 12 UTC**, including the
+ending-noon temperature in day D. This is our discrete 24-sample approximation
+to PRISM's noon-ending observational day, not a claim that PRISM specifies an
+hourly 13 UTC start. Temperature remains instantaneous; do not relabel it as an
+hourly average. The physical PRISM day is not moved.
+
+The existing archive/live selectors still use the legacy D−1 12 through D 11
+sampling while the coordinated rain/thermal migration is tested. The new
+convention must be applied to unconstrained baseline curves, then Q2D/LWDOWN
+updated consistently. Do not shift already-adjusted values or enable only one
+selector without its assembly, dependency and cache changes. See the
+[window-repair plan](prism_window_alignment_repair.md).
+
+PRISM `tmean` is derived as:
 
 ```text
 tmean = (tmax + tmin) / 2

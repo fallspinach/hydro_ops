@@ -1,5 +1,31 @@
 # Calendar-month forcing percentiles
 
+## Rebuild after archive repair — November 30, 2026
+
+**December 1 review:** both domains passed their new table audits and all
+three preview dates. Daily arrays 5566084 (59 CNRFC tiles) and 5566090
+(31 UCRB tiles), monthly tables 5566087/5566093. Review evidence:
+`nwm/status/climatology-rebuild-20261130/review.json`. The renderer now selects the new tables; the complete web-image rebuild and
+deployment are tracked in [web publication](web_raster_publication.md). Preserve
+the previous tables until the cutover report confirms successful publication.
+
+Rebuild both CNRFC and UCRB tables from the repaired monthly forcing summaries,
+in parallel with the land-state climatology rebuild. Keep the same reference
+period and statistical method below. Acceptance checks now also require each
+subset receipt to match the current parent CONUS summary, and pin that parent
+through completion. Old tables are retained until validated replacements and
+downstream consumers have switched; web products are not changed by these jobs.
+
+Preview maps now require explicit `--domain` and `--table-job` arguments;
+there are three array tasks (0–2) per domain. The old hardcoded table IDs below
+are historical evidence and no longer operational defaults. Each new preview
+waits for its own table job and checks the table's passed report and source pins.
+Submission records: `nwm/status/climatology-rebuild-20261130/`.
+
+CNRFC table job **5566087** and UCRB table job **5566093** started with 16 CPUs
+each. Preview arrays **5566088** and **5566094**, respectively, wait for their
+table jobs. Each writes a new job-specific collection, retaining the older ones.
+
 `bin/produce_monthly_forcing_climatology.py` builds full-domain CNRFC and UCRB
 tables from accepted retro monthly summaries. Reference: **October 1979 through
 September 2025**, 46 water years, 552 files, 46 samples per calendar month.

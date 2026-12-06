@@ -78,6 +78,30 @@ def check_snapshot(manifest_path, original_root):
     return record
 
 
+def validate_nrt_boundary_audit(audit, candidate):
+    """NRT rain-only authorization is limited to verified boundary-hour repairs."""
+    proof = Path(audit['boundary_gate'])
+    if digest(proof) != audit.get('boundary_gate_sha256'):
+        raise ValueError('Boundary gate changed')
+    gate = json.loads(proof.read_text())
+    source = Path(audit.get('boundary_candidate', candidate))
+    rows = [r for r in gate.get('halos', []) if Path(r['candidate']).resolve() == source.resolve()]
+    if source.resolve() != candidate.resolve() and (
+            not audit.get('metadata_and_payload_verified') or len(rows) != 1
+            or digest(source) != rows[0]['candidate_sha256']
+            or list(fingerprint(source)) != rows[0]['candidate_identity']):
+        raise ValueError('Boundary metadata preparation lacks source evidence')
+    if (gate.get('status') != 'passed_isolated_halo_joins' or len(rows) != 1
+            or not gate.get('pairs') or not all(r['audit']['accepted'] for r in gate['pairs'])
+            or rows[0].get('changed_fields') != ['RAINRATE']
+            or not rows[0].get('unchanged_fields_and_outside_hours_verified')
+            or rows[0].get('hours') not in (list(range(13)), list(range(13, 24)))
+            or not gate.get('static_envelope_checks', {}).get(rows[0]['original'])
+            or not any(r['path'] == str(candidate) and r['sha256'] == (audit.get('prepared_sha256') if source.resolve() != candidate.resolve() else rows[0]['candidate_sha256'])
+                       for r in audit.get('files', []))):
+        raise ValueError('NRT rain publication lacks accepted boundary-hour evidence')
+
+
 def publish(plan_path, root, *, interrupt_after_replace=False, production=False):
     """Idempotent sandbox replacement with intent journal and immutable old copy.
 
@@ -89,11 +113,20 @@ def publish(plan_path, root, *, interrupt_after_replace=False, production=False)
     plan_hash = digest(plan_path)
     if production:
         from datetime import datetime
+
+        from hydro_ops.forcing.combined_repair_release import SOURCE_AUTHORIZATION
         target = Path(plan['target']).resolve()
         day = datetime.strptime(target.name, '%Y%m%d.LDASIN_DOMAIN1').replace(tzinfo=UTC)
-        expected = Path(root).resolve() / 'forcing/outputs/conus/retro/hourly' / day.strftime(
+        stream = plan.get('stream', 'retro')
+        if stream not in ('retro', 'nrt') or (stream == 'nrt' and
+                plan.get('authorization') not in ('audited-four-field-production-v1', SOURCE_AUTHORIZATION, 'audited-rain-only-production-v1')):
+            raise ValueError('Unsupported production repair stream/authorization')
+        if plan.get('authorization') == SOURCE_AUTHORIZATION and stream != 'nrt':
+            raise ValueError('Source-built release is scoped to NRT')
+        expected = Path(root).resolve() / f'forcing/outputs/conus/{stream}/hourly' / day.strftime(
             '%Y/%m/%Y%m%d.LDASIN_DOMAIN1')
-        if target != expected or plan.get('authorization') != 'audited-rain-only-production-v1':
+        if target != expected or plan.get('authorization') not in (
+                'audited-rain-only-production-v1', 'audited-four-field-production-v1', SOURCE_AUTHORIZATION):
             raise ValueError('Production publication requires exact calendar destination and authorization')
     else:
         target = sandbox(plan['target'], root)
@@ -111,6 +144,12 @@ def publish(plan_path, root, *, interrupt_after_replace=False, production=False)
     with lock_path.open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         audit = json.loads(audit_path.read_text())
+        if production and plan.get('stream') == 'nrt' and plan.get('authorization') == 'audited-rain-only-production-v1':
+            validate_nrt_boundary_audit(audit, candidate)
+        if production and plan.get('authorization') in ('audited-four-field-production-v1', SOURCE_AUTHORIZATION):
+            from hydro_ops.forcing.combined_repair_release import scoped_acceptance
+            if not scoped_acceptance(audit, plan['authorization']):
+                raise ValueError('Publication lacks scoped acceptance evidence')
         matches = [r for r in audit.get('files', []) if Path(r['path']).resolve() == candidate]
         if (audit.get('status') != 'passed' or len(matches) != 1
                 or matches[0]['sha256'] != plan['new_sha256']):

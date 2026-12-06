@@ -28,12 +28,51 @@ def audited(path, stream="retro"):
         if (record.get("status") != "passed" or record.get("published_identity") != current
                 or not record.get("sha256")):
             raise ValueError(f"Missing/stale/unaccepted NRT source audit: {path}")
+        if 'combined_repair' in record or record.get('rain_repair', {}).get('boundary_window'):
+            repaired = audited(path, 'retro')
+            if any(repaired[k] != current[k] for k in ('bytes', 'mtime_ns')):
+                raise ValueError(f'Stale NRT four-field repair chain: {path}')
         return current
     manifest = json.loads(path.with_name(path.name + ".manifest.json").read_text())
     envelope = manifest["static_envelope"]
     audit = json.loads(Path(envelope["audit"]).read_text())
     stat = path.stat()
     identity = {"inode": stat.st_ino, "bytes": stat.st_size, "mtime_ns": stat.st_mtime_ns}
+    if 'combined_repair' in manifest:
+        from hydro_ops.forcing.combined_repair_release import (
+            POLICY,
+            SOURCE_AUTHORIZATION,
+            scoped_acceptance,
+        )
+        from hydro_ops.forcing.rain_repair_writer import digest
+        publication = Path(envelope['audit'])
+        stamp = manifest['day']
+        plan_path = publication.parent/f'{stamp}.plan.json'
+        plan = json.loads(plan_path.read_text())
+        transaction = json.loads(Path(plan['receipt']).read_text())
+        accepted = json.loads(Path(plan['audit']).read_text())
+        matches = [r for r in accepted.get('files', [])
+                   if r['path'] == plan['candidate'] and r['sha256'] == plan['new_sha256']]
+        valid = (manifest.get('verified') is True and audit == manifest['combined_repair']
+                 and audit.get('policy') == POLICY and audit.get('status') == 'published'
+                 and audit.get('published_identity') == identity == envelope.get('published_identity')
+                 and envelope.get('policy') == 'nldas2_seven_met_static_envelope_v4'
+                 and envelope.get('valid_outside_mask') == 0
+                 and scoped_acceptance(accepted, plan.get('authorization'))
+                 and (plan.get('authorization') != SOURCE_AUTHORIZATION or plan.get('stream') == 'nrt')
+                 and Path(plan['target']).resolve() == path.resolve()
+                 and transaction.get('status') == 'published'
+                 and transaction.get('identity') == list(identity.values())
+                 and transaction.get('sha256') == plan['new_sha256'] == envelope['file_sha256']
+                 and audit.get('file_sha256') == plan['new_sha256']
+                 and accepted.get('status') == 'passed' and accepted.get('policy') == POLICY
+                 and accepted.get('metadata_and_payload_verified') is True
+                 and accepted.get('fullgrid_accepted') is True and len(matches) == 1
+                 and digest(plan['audit']) == plan['audit_sha256']
+                 and digest(plan_path) == transaction.get('plan_sha256'))
+        if not valid:
+            raise ValueError(f'Missing/stale/unaccepted four-field repair audit: {path}')
+        return identity
     if 'rain_repair' in manifest:
         # Rain changed intentionally. Require the current transaction and candidate
         # acceptance chain, not the historical all-values-unchanged assertion.
@@ -134,7 +173,10 @@ def reduce_day(task):
 
 
 @contextmanager
-def publication_locks(root, start, end, parallel_years=False):
+def publication_locks(root, start, end, parallel_years=False, parallel_months=False):
+    if parallel_months and (start.year, start.month) != (end.year, end.month):
+        raise ValueError('Parallel-month ownership must stay within one calendar month')
+    parallel_years = parallel_years or parallel_months
     with ExitStack() as locks:
         lock = locks.enter_context((root / ".summary-backfill.lock").open("a"))
         mode = fcntl.LOCK_SH if parallel_years else fcntl.LOCK_EX
@@ -144,7 +186,12 @@ def publication_locks(root, start, end, parallel_years=False):
                 year_lock = locks.enter_context(
                     (root / f".summary-backfill-{year}.lock").open("a")
                 )
-                fcntl.flock(year_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(year_lock, (fcntl.LOCK_SH if parallel_months else fcntl.LOCK_EX)
+                            | fcntl.LOCK_NB)
+            if parallel_months:
+                month_lock = locks.enter_context(
+                    (root / f'.summary-backfill-{start:%Y-%m}.lock').open('a'))
+                fcntl.flock(month_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
 
 
@@ -170,6 +217,8 @@ def main():
     parser.add_argument("--audit-only", action="store_true")
     parser.add_argument("--parallel-years", action="store_true",
                         help="Shared root lock plus exclusive year locks for disjoint campaigns")
+    parser.add_argument('--parallel-months', action='store_true',
+                        help='Shared root/year locks and exclusive single-month ownership')
     parser.add_argument("--skip-incomplete-first-month", action="store_true",
                         help="Produce daily records from start, but omit its incomplete monthly summary")
     args = parser.parse_args()
@@ -200,7 +249,8 @@ def main():
         return
     args.output_root.mkdir(parents=True, exist_ok=True)
     # A cooperative single-controller lock also protects overlapping year requests.
-    with publication_locks(args.output_root, args.start, args.end, args.parallel_years):
+    with publication_locks(args.output_root, args.start, args.end, args.parallel_years,
+                           args.parallel_months):
         config = Path(__file__).resolve().parents[1] / "config/forcing_daily_reducers.toml"
         reducers, names, units = load_forcing_reducers(config)
         started = time.monotonic()

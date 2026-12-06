@@ -45,8 +45,12 @@ def main():
                 ident = identity(path)
                 if r['status'] != 'passed' or r['output_identity'] != ident:
                     raise ValueError(f'Stale or unaccepted subset: {path}')
+                parent = Path(r['source'])
+                if identity(parent) != r['source_identity']:
+                    raise ValueError(f'Subset predates current CONUS summary: {path}')
                 row = {'path': str(path), 'identity': ident, 'receipt': str(receipt),
-                           'receipt_identity': identity(receipt), 'year': year, 'month': month}
+                           'receipt_identity': identity(receipt), 'year': year, 'month': month,
+                           'parent': str(parent), 'parent_identity': r['source_identity']}
                 sources.append(row)
         report['sources'] = sources
         with netCDF4.Dataset(sources[0]['path']) as first, netCDF4.Dataset(temporary, 'w') as out:
@@ -127,6 +131,8 @@ def main():
         for row in sources:
             if identity(Path(row['path'])) != row['identity'] or identity(Path(row['receipt'])) != row['receipt_identity']:
                 raise ValueError('Source changed during processing')
+            if identity(Path(row['parent'])) != row['parent_identity']:
+                raise ValueError('CONUS summary changed during processing')
         os.replace(temporary, destination)
         report.update(status='passed', output=str(destination), output_identity=identity(destination))
     except Exception as exc:

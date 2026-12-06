@@ -13,6 +13,8 @@ from netCDF4 import Dataset
 def test_corrected_month_gate_rejects_old_evidence(tmp_path, monkeypatch, domain):
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'bin'))
     module = importlib.import_module('benchmark_nwm_history_stream')
+    assert module.model_daily_source(tmp_path, domain, date(1981, 1, 1)) == (
+        tmp_path/f'nwm/outputs/{domain}/retro/aligned_fourfield_retro_v1/daily/1981/01/19810101.LDASOUT_DOMAIN1.daily')
     old = tmp_path/f'nwm/runs/{domain}/retro/hu18_pilot_v1/198101'
     old.mkdir(parents=True)
     (old/'accepted.json').write_text('{"passed": true, "stream": "retro"}')
@@ -21,7 +23,9 @@ def test_corrected_month_gate_rejects_old_evidence(tmp_path, monkeypatch, domain
     corrected = old.parent.parent/module.MODEL_CAMPAIGN/'198101'
     corrected.mkdir(parents=True)
     receipt = corrected/'accepted.json'
-    receipt.write_text('{"passed": true, "stream": "retro"}')
+    acceptance = {'passed': True, 'stream': 'retro',
+                  'outputs': str(tmp_path/f'nwm/outputs/{domain}/retro/{module.MODEL_CAMPAIGN}')}
+    receipt.write_text(json.dumps(acceptance))
     namelist = corrected/'namelist.hrldas'
     namelist.write_text('\n'.join(f'soil_thick_input({i}) = {v}'
                                  for i, v in enumerate(module.THICKNESSES, 1)))
@@ -31,7 +35,10 @@ def test_corrected_month_gate_rejects_old_evidence(tmp_path, monkeypatch, domain
     receipt.write_text(json.dumps({'passed': False, 'stream': 'retro'}))
     with pytest.raises(ValueError, match='Unaccepted'):
         module.accepted_month(tmp_path, '198101', domain)
-    receipt.write_text('{"passed": true, "stream": "retro"}')
+    receipt.write_text(json.dumps(dict(acceptance, outputs=str(old))))
+    with pytest.raises(ValueError, match='different output campaign'):
+        module.accepted_month(tmp_path, '198101', domain)
+    receipt.write_text(json.dumps(acceptance))
     namelist.write_text('soil_thick_input(1) = 9')
     with pytest.raises(ValueError, match='thicknesses'):
         module.accepted_month(tmp_path, '198101', domain)

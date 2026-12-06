@@ -1,9 +1,10 @@
 # Recent NRT only. Existing retrospective rebuild submissions do not read this file.
 # Required for operational NRT: disabling blocks scheduling, not a legacy-mode switch.
 enabled = true
-# Accepted by incremental job 4655814: exact values, 28-minute revision, 16-second repeat.
-# Rollback: serial. Latest-hour extension is unaffected by this switch.
-revision_pipeline = "staged_v1"
+# Aligned interval-end constraints. Live writes remain blocked by the commissioning
+# gate until full-cycle validation; latest-hour source/GFS extension is unchanged.
+# The legacy serial/staged paths are retained only for historical comparisons.
+revision_pipeline = "aligned_v1"
 revision_baseline_workers = 4
 revision_window_workers = 4
 revision_publication_workers = 2

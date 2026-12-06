@@ -32,7 +32,8 @@ def run(args, job):
     initial_config = json.loads((ROOT / 'config/web_daily.json').read_text())
     if args.activate_daily_after_success and (args.mode != 'publish' or initial_config != {'enabled': False, 'mode': 'publish'}):
         raise ValueError('Activation only allowed for a disabled live commissioning run')
-    request = request_from_receipts(ROOT, json.loads(args.jobs.read_text()))
+    inputs = json.loads(args.jobs.read_text())
+    request = request_from_receipts(ROOT, inputs.get('jobs', inputs), inputs.get('forcing_state'))
     if args.mode == 'publish':
         request.update(test=False, operational_mode='publish')
     folder = ROOT / 'web/work/daily-integration' / f'job-{job}'

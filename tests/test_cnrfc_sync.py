@@ -11,7 +11,7 @@ from hydro_ops.forcing import cnrfc_sync
 
 
 @pytest.mark.parametrize('cycle,frequency', [('six-hourly', 'all'), ('daily', 'hourly')])
-def test_latest_cycle_followup_scope(cycle, frequency):
+def test_latest_cycle_followup_scope(cycle, frequency, monkeypatch):
     root = Path(__file__).resolve().parents[1]
     tree = ast.parse((root / 'bin/update_nwm_forcing.py').read_text())
     block = next(node for node in ast.walk(tree) if isinstance(node, ast.Try)
@@ -22,8 +22,9 @@ def test_latest_cycle_followup_scope(cycle, frequency):
                      'settings': SimpleNamespace(project_root=root, slurm_partition='compute', slurm_account=''),
                      'submit_cnrfc': lambda *a, **kw: calls.append(kw) or '456'}
     exec(compile(ast.Module(body=block.body, type_ignores=[]), '<followup>', 'exec'), namespace)
-    assert calls == [{'stream': 'nrt', 'frequency': frequency, 'after': '123', 'partition': 'compute', 'account': ''}]
+    assert calls == [{'stream': 'nrt', 'frequency': frequency, 'after': '123', 'partition': 'compute', 'account': '', 'require_success': True, 'extension_report': root / 'forcing/status/nrt-gfs/extension-123.json'}]
     assert plan['cnrfc_hourly_job_id'] == '456'
+
 
 
 @pytest.mark.parametrize('cycle,stream,summary,expected', [
@@ -187,3 +188,30 @@ def test_stream_resolution_filters(tmp_path, monkeypatch):
             p.parent.mkdir(parents=True, exist_ok=True); p.touch()
     assert len(tool.discover(tmp_path)) == 6
     assert len(tool.discover(tmp_path, ('nrt',), ('hourly',))) == 1
+
+
+def test_extension_tasks_include_partial_day_and_use_conus(monkeypatch, tmp_path):
+    import json
+
+    from hydro_ops.forcing import aligned_daily_plan
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'bin'))
+    tool = importlib.import_module('backfill_cnrfc_forcing')
+    source = tmp_path/'forcing/outputs/conus/nrt/hourly/2026/12/20261204.LDASIN_DOMAIN1'
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b'accepted partial day')
+    for domain in ('ucrb', 'b120', 'yampa'):
+        mask = tmp_path/f'nwm/static/domains/{domain}/parameters/domain_masks.nc'
+        mask.parent.mkdir(parents=True)
+        mask.write_bytes(b'mask')
+    checked = []
+    monkeypatch.setattr(aligned_daily_plan, 'accepted_prefix_hours', lambda p: checked.append(p) or 15)
+    report = tmp_path/'extension.json'
+    report.write_text(json.dumps({'status': 'passed', 'days': [{'day': '2026-12-04'}]}))
+    tasks = tool.extension_tasks(tmp_path, report, tmp_path)
+    assert checked == [source]
+    assert len(tasks) == 3
+    assert {t[1].relative_to(tmp_path/'forcing/outputs').parts[0] for t in tasks} == {'ucrb', 'b120', 'yampa'}
+    assert all(t[0] == source for t in tasks)
+    report.write_text(json.dumps({'status': 'failed'}))
+    with pytest.raises(ValueError, match='not accepted'):
+        tool.extension_tasks(tmp_path, report, tmp_path)

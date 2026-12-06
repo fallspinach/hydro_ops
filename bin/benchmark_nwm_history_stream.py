@@ -14,7 +14,14 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
-from benchmark_nwm_climatology import create_grid, digest, identity, publish
+from benchmark_nwm_climatology import (
+    MODEL_CAMPAIGN,
+    create_grid,
+    digest,
+    identity,
+    model_daily_source,
+    publish,
+)
 from netCDF4 import Dataset, date2num, num2date
 
 from hydro_ops.wrf_hydro.climatology import THICKNESSES, column_soil_water, dates, tile_windows
@@ -22,7 +29,6 @@ from hydro_ops.wrf_hydro.production import write_json
 
 FIELDS = ('SOIL_WATER', 'SNEQV')
 UNITS = 'days since 1970-01-01 00:00:00'
-MODEL_CAMPAIGN = 'repaired_rain_retro_v1'
 
 
 def accepted_month(root, month, domain='cnrfc'):
@@ -34,6 +40,8 @@ def accepted_month(root, month, domain='cnrfc'):
     accepted = json.loads(receipt.read_text())
     if not accepted.get('passed') or accepted.get('stream') != 'retro':
         raise ValueError(f'Unaccepted source month: {month}')
+    if Path(accepted.get('outputs', '')).resolve() != (root/f'nwm/outputs/{domain}/retro/{MODEL_CAMPAIGN}').resolve():
+        raise ValueError('Model acceptance points at a different output campaign')
     namelist = folder/'namelist.hrldas'
     layers = re.findall(r'soil_thick_input\(\s*(\d+)\s*\)\s*=\s*([\d.eE+-]+)',
                         namelist.read_text(), re.IGNORECASE)
@@ -105,8 +113,7 @@ def main():
             evidence.extend(accepted_month(root, month, domain))
         mask_path = root / f'nwm/static/domains/{domain}/masks/{domain}_masks.nc'
         mask_identity = identity(mask_path)
-        sources = [root / f'nwm/outputs/{domain}/retro/daily' /
-                   d.strftime('%Y/%m/%Y%m%d.LDASOUT_DOMAIN1.daily') for d in days]
+        sources = [model_daily_source(root, domain, d) for d in days]
         records = [{'path': str(p.relative_to(root)), 'identity': identity(p)} for p in sources]
         with Dataset(mask_path) as mask, Dataset(sources[0]) as first:
             active = np.asarray(mask['model_mask'][:], dtype=bool)

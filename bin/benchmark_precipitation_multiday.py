@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -38,6 +39,9 @@ def main():
     parser.add_argument('--start', default='2026-04-11')
     parser.add_argument('--days', type=int, default=3)
     args = parser.parse_args()
+    cdo = shutil.which('cdo')
+    if cdo is None:
+        raise RuntimeError('CDO unavailable in configured project environment')
     if not 2 <= args.days <= 3:
         raise ValueError('Scratch-bounded pilot permits two or three days')
     root = Path(__file__).resolve().parents[1]
@@ -58,7 +62,13 @@ def main():
     before = identities()
     reference = {}
     report = {'status': 'running', 'start': args.start, 'days': args.days,
-              'rounds': [], 'scope': 'precipitation only; no production outputs changed'}
+              'rounds': [], 'scope': 'precipitation only; no production outputs changed',
+              'production_modified': False, 'scientific_acceptance': False,
+              'source_hours': {v.isoformat(): {'candidates': {k: str(p) for k, p in inventory[v][0].items()},
+                                               'quality': str(inventory[v][1]),
+                                               'stage4_six_hour': str(constraints.get(v))} for v in all_hours},
+              'source_identities': before,
+              'cnrfc_mask': str(layout.cnrfc_nwm_mask)}
     try:
         for mode, workers in [('daily', 1), ('daily', 2), ('multiday', 2)]:
             row = {'mode': mode, 'workers': workers, 'batches': []}
@@ -88,7 +98,7 @@ def main():
                         outputs = process_precipitation_day(
                             batch, candidates, quality, weights, layout.target_grid, layout.remap_grid,
                             temporary/'output', work_directory=temporary,
-                            cdo='/home/mpan/local/miniforge3/bin/cdo', remap_workers=workers,
+                            cdo=cdo, remap_workers=workers,
                             quality_weights=layout.mrms_quality_bilinear if any(quality) else None,
                             stage4_six_hour_paths={v: constraints[v] for v in batch if v in constraints},
                             stage4_six_hour_weights=layout.stage4_conservative,

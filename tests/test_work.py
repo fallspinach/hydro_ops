@@ -25,7 +25,7 @@ def test_slurm_scratch_falls_back_when_unavailable(tmp_path, monkeypatch):
     real_mkdir = Path.mkdir
 
     def mkdir(path, **kwargs):
-        if str(path).startswith("/scratch/"):
+        if path == Path('/scratch/researcher/job_12345/prism'):
             raise PermissionError("unavailable")
         return real_mkdir(path, **kwargs)
 

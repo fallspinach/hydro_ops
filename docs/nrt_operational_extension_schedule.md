@@ -322,3 +322,62 @@ python bin/update_nwm_forcing.py --cycle daily --dry-run
 Omit `--dry-run` to submit. `--revisions-only` is an internal continuation flag,
 not the normal cron entry point. Inspect failed dependencies and reports before
 retrying; no crontab is automatically installed by these commands.
+
+### Aligned daily coordinator transition (December 2026)
+
+Daily revision continuations now dispatch the accepted aligned stage runner
+through the shared campaign controller, bypassing the older PRISM calendar
+constraint path. Explicit bounded catch-up is available through
+`bin/update_nwm_forcing.py --cycle daily --catchup-through YYYY-MM-DD`.
+It begins after the latest accepted complete day, partitions up to 31 requested
+days into blocks of at most three, and serializes source preflight, publication,
+summary/subset propagation and review. Complete months are reduced once their
+last daily interval is available. Native latest-hour/GFS extension remains the
+existing runner; monthly-retro scheduling is unchanged.
+
+This transition deliberately suppresses model submissions and does not install
+or enable cron. See the December 4 coordinator campaign in
+[the alignment repair record](prism_window_alignment_repair.md) for acceptance,
+remaining backlog and activation gates. Work-directory canary scripts are
+historical evidence; the maintained entry points are `update_nwm_forcing.py`,
+`run_aligned_daily_stage.py` and `run_forcing_campaign.py`.
+
+The latest-hour follow-up propagates the accepted extension's hourly collections,
+including the contiguous partial newest day, to all four operational subdomains.
+It uses direct CONUS crops consistent with aligned-cycle subset receipts. The
+daily summary cutoff includes the last complete day when accepted next-day
+00 UTC is available, even if the rest of that next day is incomplete. Monthly
+summaries still require a complete month of accepted daily intervals.
+
+### Daily-only operational activation — December 4, 2026
+
+After the regular daily cycle and downstream recovery 5659359 passed, the
+user authorized daily forcing activation. Installed the saved crontab on
+**login1 only**, at **02:30 UTC**, with `--skip-model-runs` explicit. Both login
+nodes had no installed crontab before this change; login2 remains empty. Saved
+schedule and relocation template now have only the daily forcing row active.
+Six-hourly, monthly-retro, observations, standalone status and other scheduled
+entries remain commented; this activation does not enable model or web jobs.
+
+The cron wrapper's clean-environment check and daily dry-run passed on login1.
+Installation was read back and matched byte-for-byte. Receipt:
+`forcing/status/cron/daily-only-20261204.json`. First scheduled run is
+December 5 at 02:30 UTC (December 4 at 18:30 PST). Review that run's latest-hour
+receipt, aligned-controller state and block reviews, and subset-worker report
+for accepted coverage, failures and runtime. The existing controller advances
+stages and checks acceptance automatically; a submitted/completed SLURM job
+alone is not the final publication verdict. Do not enable other cycles based
+solely on this daily-forcing activation.
+
+### Six-hourly activation — December 4, 2026
+
+The regular six-hourly test passed: worker 5661120 extended December 4 from
+14 to 18 UTC in 28m19s; four-domain synchronization 5661121 took 55s, and
+review 5661146 passed. Older completed hourly collections and CONUS summaries
+were unchanged; no PRISM constraint or revision continuation ran. User then
+authorized activation. Installed and verified daily plus six-hourly forcing on
+login1, with `--skip-model-runs` explicit on both rows. Six-hourly times are
+08:30, 14:30 and 20:30 UTC. Login2 remains without a crontab. Installation receipt:
+`forcing/status/cron/daily-six-hourly-20261204.json`. Monthly-retro and all other
+previously paused rows remain commented. Saved schedule/template and schedule
+regression tests reflect this activation.

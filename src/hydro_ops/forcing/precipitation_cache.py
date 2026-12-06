@@ -35,7 +35,7 @@ def assets(weights, target, remap, quality_weights, six_weights, mask):
 
 
 def prepare(start: date, days: int, layout, directory: Path, work: Path, *, remap_workers=2,
-            end_hour=None):
+            end_hour=None, scratch_optimized=False, stage4_mask_bank=None):
     if not 1 <= days <= 3:
         raise ValueError('Job-local cache is bounded to three days')
     directory.mkdir(parents=True, exist_ok=False)
@@ -50,20 +50,24 @@ def prepare(start: date, days: int, layout, directory: Path, work: Path, *, rema
                layout.stage4_conservative if p.startswith('stage4_') else
                layout.nldas2_conservative if p == 'nldas2' else layout.hrrr_conservative
                for p in products}
-    constraints = {v: p for v in times if (p := discover_stage4_six_hour(v, layout)) is not None}
+    constraints = {v: p for v in times
+                   if (not scratch_optimized or v >= CNRFC_STAGE4_POLICY_START)
+                   and (p := discover_stage4_six_hour(v, layout)) is not None}
     static = assets(weights, layout.target_grid, layout.remap_grid, layout.mrms_quality_bilinear,
                     layout.stage4_conservative, layout.cnrfc_nwm_mask)
     before = records(times, candidates, quality, constraints)
+    timing = {}
     outputs = process_precipitation_day(times, candidates, quality, weights, layout.target_grid,
         layout.remap_grid, directory/'outputs', work_directory=work,
         quality_weights=layout.mrms_quality_bilinear if any(quality) else None,
         remap_workers=remap_workers, stage4_six_hour_paths=constraints,
-        stage4_six_hour_weights=layout.stage4_conservative, cnrfc_mask_path=layout.cnrfc_nwm_mask)
+        stage4_six_hour_weights=layout.stage4_conservative, cnrfc_mask_path=layout.cnrfc_nwm_mask,
+        scratch_optimized=scratch_optimized, timing=timing, stage4_mask_bank=stage4_mask_bank)
     if records(times, candidates, quality, constraints) != before or assets(
             weights, layout.target_grid, layout.remap_grid, layout.mrms_quality_bilinear,
             layout.stage4_conservative, layout.cnrfc_nwm_mask) != static:
         raise ValueError('Inputs changed while preparing precipitation cache')
-    record = {'inputs': before, 'static': static,
+    record = {'inputs': before, 'static': static, 'timing': timing, 'scratch_optimized': scratch_optimized,
               'outputs': {v.isoformat(): identity(p) for v, p in zip(times, outputs, strict=True)}}
     (directory/'cache.json').write_text(json.dumps(record, indent=2)+'\n')
 

@@ -78,6 +78,16 @@ def simulation_window(year, end_date=None, start_date=None):
 
 
 def publication_roots(root, campaign, stream='retro', domain='cnrfc'):
+    if campaign == 'aligned_fourfield_nrt_v1':
+        if stream != 'nrt' or domain not in ('cnrfc', 'ucrb', 'b120', 'yampa'):
+            raise ValueError('Invalid aligned NRT domain/stream')
+        return (root/'nwm/outputs'/domain/stream/campaign,
+                root/'nwm/restarts'/domain/stream/campaign)
+    if campaign == 'aligned_fourfield_retro_v1':
+        if stream != 'retro' or domain not in ('cnrfc', 'ucrb', 'b120', 'yampa'):
+            raise ValueError('Invalid aligned retro domain/stream')
+        return (root/'nwm/outputs'/domain/stream/campaign,
+                root/'nwm/restarts'/domain/stream/campaign)
     if campaign == 'thermal_refresh_2026_v1':
         if ((domain not in ('yampa', 'b120', 'ucrb') or stream not in ('retro', 'nrt'))
                 and (domain, stream) != ('cnrfc', 'nrt')):
@@ -145,12 +155,28 @@ def run(root, year, campaign='production_1979_1981_v1', archive_gate=None, end_d
         stream='retro', start_date=None, initial_restart_dir=None, *,
         cycle_workspace=None, stream_lock=None, forcing_root=None, domain='cnrfc', continuation_end=None,
         refresh_workspace=None):
+    aligned_nrt = campaign == 'aligned_fourfield_nrt_v1'
     refresh = campaign == 'thermal_refresh_2026_v1'
+    corrected = campaign in ('repaired_rain_retro_v1', 'aligned_fourfield_retro_v1')
+    if campaign == 'aligned_fourfield_retro_v1' and not (
+            1979 <= year <= 2025 or (year == 2026 and end_date == '2026-04-18'
+                                    and start_date is None and stream == 'retro')):
+        raise ValueError('Aligned reruns require years through 2025 or explicit 2026-04-18 endpoint')
     isolated_nrt = domain in ('cnrfc_hu18_v1', 'yampa', 'b120', 'ucrb') and stream == 'nrt'
-    if forcing_root is not None and not refresh and (stream != 'nrt' or (cycle_workspace is None and not isolated_nrt)):
+    if forcing_root is not None and not refresh and not aligned_nrt and (stream != 'nrt' or (cycle_workspace is None and not isolated_nrt)):
         raise ValueError('Explicit forcing snapshots require staged NRT execution')
     first, end = simulation_window(year, end_date, start_date)
     outputs, restarts = publication_roots(root, campaign, stream, domain)
+    if aligned_nrt:
+        if (year != 2026 or stream != 'nrt' or archive_gate is None
+                or initial_restart_dir is None or forcing_root is None
+                or not datetime(2026, 4, 18) <= first < end <= datetime(2026, 11, 18)):
+            raise ValueError('Aligned NRT requires audited April18-Nov18 interval and initialization')
+        gate = json.loads(archive_gate.read_text())
+        if (gate.get('status') != 'passed' or gate.get('domain') != domain
+                or gate.get('campaign') != campaign or gate.get('restart_equivalence') != 'passed'
+                or gate.get('forcing_lineage_verified') is not True):
+            raise ValueError('Aligned NRT forcing/handoff gate failed')
     if refresh:
         if (refresh_workspace is None or stream_lock is None or forcing_root is None
                 or initial_restart_dir is None or archive_gate is None or cycle_workspace is not None):
@@ -168,12 +194,13 @@ def run(root, year, campaign='production_1979_1981_v1', archive_gate=None, end_d
             raise ValueError('Invalid bounded thermal refresh gate')
     elif refresh_workspace is not None:
         raise ValueError('Refresh workspace requires explicit refresh campaign')
-    if campaign == 'repaired_rain_retro_v1':
+    if corrected:
         corrected_extension = (domain in ('b120', 'yampa') and continuation_end is not None
                                and 2001 <= year <= 2020 and end <= continuation_end)
         corrected_extension |= (domain in ('ucrb', 'cnrfc') and continuation_end is not None
                                 and 2001 <= year <= 2026
                                 and end <= continuation_end <= datetime(2026, 4, 17))
+        corrected_extension |= campaign == 'aligned_fourfield_retro_v1' and 2001 <= year <= 2026
         corrected_extension |= (domain in ('yampa', 'b120') and continuation_end is not None
                                 and 2020 <= year <= 2026
                                 and first >= datetime(2020, 12, 31)
@@ -184,27 +211,29 @@ def run(root, year, campaign='production_1979_1981_v1', archive_gate=None, end_d
         if (gate.get('status') != 'passed' or gate.get('domain') != domain
                 or gate.get('restart_equivalence') != 'passed'):
             raise ValueError('Corrected retro startup gate failed')
-    if domain != 'cnrfc' and campaign != 'repaired_rain_retro_v1' and not refresh:
+    if domain != 'cnrfc' and not corrected and not refresh and not aligned_nrt:
         authorized = year in (1979, 1980) or (
             continuation_end is not None and year >= 1981 and end <= continuation_end)
         if not authorized or archive_gate is None:
             raise ValueError('HU18 pilot requires its warm-start gate and an authorized year')
         gate = json.loads(archive_gate.read_text())
-        if domain == 'ucrb' and stream == 'nrt':
-            config = json.loads((root/'config/ucrb_nrt_daily.json').read_text())
+        config_path = root/f'config/{domain}_nrt_daily.json'
+        config = json.loads(config_path.read_text()) if config_path.exists() else {}
+        modern_daily = stream == 'nrt' and (domain == 'ucrb' or config.get('canonical_handoff'))
+        if modern_daily:
             if (archive_gate.resolve() != (root/config['archive_gate']).resolve()
                     or cycle_workspace is None or forcing_root is None
                     or gate.get('status') != 'passed' or gate.get('domain') != domain
                     or gate.get('restart_equivalence') != 'passed'):
-                raise ValueError('UCRB daily continuation requires its accepted refresh and staged snapshot')
+                raise ValueError('Daily continuation requires its accepted handoff and staged snapshot')
         elif (gate.get('status') != 'passed' or gate.get('domain') != domain
                 or not gate.get('spinup_warm_start_verified')):
             raise ValueError('HU18 spin-up warm-start gate has not passed')
-        if isolated_nrt and domain != 'ucrb' and (not gate.get('nrt_handoff_verified') or forcing_root is None):
+        if isolated_nrt and not modern_daily and (not gate.get('nrt_handoff_verified') or forcing_root is None):
             raise ValueError('Isolated NRT requires a verified handoff and pinned forcing snapshot')
     if stream == 'nrt' and (start_date is None or end_date is None or initial_restart_dir is None):
         raise ValueError('NRT requires explicit start/end dates and initial restart directory')
-    if stream == 'retro' and campaign != 'repaired_rain_retro_v1' and not refresh and (start_date is not None or initial_restart_dir is not None):
+    if stream == 'retro' and not corrected and not refresh and (start_date is not None or initial_restart_dir is not None):
         raise ValueError('Explicit continuation inputs are currently NRT-only')
     if campaign == 'recovery_record_stack_v1' or stream == 'nrt':
         if archive_gate is None:
@@ -250,7 +279,7 @@ def run(root, year, campaign='production_1979_1981_v1', archive_gate=None, end_d
         forcing = (Path(forcing_root) if forcing_root is not None
                    else root / 'forcing/outputs' / domain / stream / 'hourly')
         for begin, stop in months(first, end):
-            partial_corrected = (campaign == 'repaired_rain_retro_v1' and year > 2000
+            partial_corrected = (corrected and year > 2000
                                  and (begin.day != 1 or stop.day != 1))
             segment = (begin.strftime('%Y%m%d') + '-' + stop.strftime('%Y%m%d')
                        if stream == 'nrt' or partial_corrected else begin.strftime('%Y%m'))
@@ -289,7 +318,7 @@ def run(root, year, campaign='production_1979_1981_v1', archive_gate=None, end_d
                     audit = json.loads(path.with_name(path.name + '.subset.json').read_text())
                     if audit.get('status') != 'passed' or audit.get('missing_active_values') != 0:
                         raise ValueError(f'Forcing audit failed: {path}')
-                    if (stream == 'nrt' or domain != 'cnrfc' or campaign == 'repaired_rain_retro_v1') and audit.get('output_identity') != identities[path]:
+                    if (stream == 'nrt' or domain != 'cnrfc' or corrected) and audit.get('output_identity') != identities[path]:
                         raise ValueError(f'Stale forcing audit: {path}')
                 report['forcing_identities'] = {str(p): value for p, value in identities.items()}
                 write_json(logs / 'status.json', report)
@@ -333,7 +362,7 @@ def run(root, year, campaign='production_1979_1981_v1', archive_gate=None, end_d
                 report['model_seconds'] = time.monotonic() - model_started
                 if 'The model finished successfully' not in (logs / 'model.log').read_text():
                     raise ValueError('Model completion sentinel missing')
-                if (stream == 'nrt' or domain != 'cnrfc' or campaign == 'repaired_rain_retro_v1') and any(forcing_identity(p) != value for p, value in identities.items()):
+                if (stream == 'nrt' or domain != 'cnrfc' or corrected) and any(forcing_identity(p) != value for p, value in identities.items()):
                     raise ValueError('NRT forcing changed during simulation; retry with consistent inputs')
                 hourly, daily = validate_outputs(work, begin, stop)
                 channels = daily_channels(work, begin, stop, hourly)

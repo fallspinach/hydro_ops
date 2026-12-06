@@ -207,3 +207,16 @@ def test_adopted_repair_options_and_reference_override(monkeypatch):
     monkeypatch.setenv('HYDRO_OPS_NRT_GFS_SPARSE_WRITES', 'typo')
     with pytest.raises(ValueError):
         nrt_cycle.baseline_repair_options(config)
+
+
+def test_readiness_requires_next_midnight_precipitation(tmp_path, monkeypatch):
+    source = tmp_path/'source'; source.touch()
+    layout = SimpleNamespace(nldas2_root=tmp_path, hrrr_root=tmp_path)
+    monkeypatch.setattr(nrt_cycle, 'select_hourly_source',
+                        lambda *a: SimpleNamespace(path=source, product='nldas2'))
+    missing = datetime(2026, 11, 22, tzinfo=UTC)
+    monkeypatch.setattr(nrt_cycle, 'discover_precipitation_candidates',
+                        lambda t, layout: ({} if t == missing else {'nldas2': source}, None))
+    monkeypatch.setattr(nrt_cycle, 'discover_stage4_six_hour', lambda *a: None)
+    with pytest.raises(ValueError, match='2026-11-22T00:00:00'):
+        nrt_cycle.baseline_plan(date(2026, 11, 21), layout, {})

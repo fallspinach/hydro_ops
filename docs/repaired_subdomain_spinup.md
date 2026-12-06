@@ -1,5 +1,284 @@
 # Corrected-forcing subdomain spin-up
 
+## Partial 2026 aligned retro extensions (2026-11-30)
+
+All four 2025 aligned reruns passed through January 1, 2026. April recovery
+5556888–5556902 passed numerical, publication, subset and terminal-lineage gates;
+hourly retro calendars are accepted through April 18. The authorized next model
+interval is **2026-01-01 00 UTC through 2026-04-18 00 UTC**, with forcing at the
+terminal instant required. It produces complete daily intervals through April 17;
+the missing April monthly forcing summary does not block model execution.
+
+The existing yearly runner accepts 2026 only with the explicit
+`--end-date 2026-04-18` option. Its underlying authorization guard enforces the
+same endpoint; it cannot default to a full 2026 run. Partial April run records use
+their full start/end dates to avoid ambiguity with a later complete month.
+Numerics, executable, warm-restart settings and output reductions are unchanged.
+
+The existing extension submitter checks all 108 calendar-day CONUS repair receipts
+and four-domain subset identities/active coverage through the endpoint, plus the
+accepted preceding-year markers and January 1 restart pairs, before authorizing
+continuation. Models recheck their forcing and restart state at execution time.
+Submission ledger: `nwm/status/aligned_fourfield_retro_v1/extension-2026-2026.json`.
+
+Readiness/submission job **5558334** performs these checks and submits the four
+model jobs on success. Its submission record is
+`nwm/status/aligned_fourfield_retro_v1/extension-2026-readiness-submission.json`.
+Thirty-two focused runner/extension tests and Ruff/diff checks passed before
+submission, including rejection of missing or later 2026 endpoints.
+Readiness completed successfully: all 108 calendar days per domain passed and
+the model jobs were submitted as **5558336 (CNRFC)**, **5558337 (UCRB)**,
+**5558338 (B120)** and **5558339 (Yampa)**. This is submission/readiness acceptance,
+not model completion.
+
+Run all domains independently with **CNRFC 96, UCRB 64, B120 32 and Yampa 32 MPI
+ranks**, on shared-128/cnt108 without NRTRES. Retain the established 48-hour job
+limits, node-local scratch, daily LDASOUT, hourly and daily CHRTOUT, calendar-day
+hourly output collections and monthly restart checkpoints, including a terminal
+April 18 pair. Outputs/restarts remain in the isolated
+`aligned_fourfield_retro_v1` campaign. Routine model cron and NRT extension stay
+paused; these jobs do not authorize an NRT handoff or archival promotion.
+
+## 2020 extension and conditional 2021–2025 (2026-11-28)
+
+Hourly-only release: **5546923** now checks/submits the 2021–2025 extension
+without waiting for unrelated March 2026 repairs or daily/monthly summaries.
+All hourly identities/subsets through January 1, 2026 and predecessor restart
+pairs must still pass. Prior conditional readiness 5546335 was canceled.
+
+Target-rebuild follow-up: readiness **5546335** now depends on recovery
+**5546334**, replacing 5545136 after the March 12 spatial-reuse rejection.
+The same exclusive model-extension ledger and acceptance gates are retained.
+
+November 29 update: 5532382 was canceled after repair controller failure.
+Replacement readiness **5545136** waits for recovery **5545134**, then performs
+the same hourly/restart checks and writes the same exclusive extension ledger.
+No 2021–2025 model jobs were submitted by the canceled readiness job.
+
+All of 2021 forcing is fully accepted. Readiness **5532381** verifies the 2020
+hourly span plus January 1, 2021 and then submits four annual 2020 model runs,
+using `extension-2019-2019.json` as predecessor and recording
+`nwm/status/aligned_fourfield_retro_v1/extension-2020-2020.json`.
+
+Readiness **5532382** depends on both 5532381 and repair dispatcher **5532380**
+(2022–March 2026). It verifies hourly repair/subset identities through January 1,
+2026 and submits twenty annual runs for 2021–2025, chained to 2020 per domain.
+Its ledger is `nwm/status/aligned_fourfield_retro_v1/extension-2021-2025.json`.
+Runner authorization is now through 2025; no partial-2026 model run is submitted.
+Existing accepted restart-pair checks, ranks 96/64/32/32, output modes and monthly
+checkpoints are unchanged. Forty-one focused forcing/model tests passed.
+
+## Extension through 2018, conditional 2019 (2026-11-27)
+
+The 2017–2019 forcing campaign is fully published. Readiness/submission job
+**5517328** verifies 2016-01-01 through 2019-01-01 and extends all four domains
+through 2018, retaining success dependencies on their existing 2015 chains.
+Its exclusive ledger is
+`nwm/status/aligned_fourfield_retro_v1/extension-2016-2018.json`.
+
+A separate 2019 readiness job **5517329** depends on both 5517328 and the January 2020
+production trial **5517320**. It independently verifies all hourly receipts
+through 2020-01-01 before submitting the four 2019 runs. Its ledger is
+`nwm/status/aligned_fourfield_retro_v1/extension-2019-2019.json`.
+This avoids using an unrepaired terminal midnight or delaying 2016–2018 behind
+the trial. No 2020 annual runs are authorized by this extension.
+
+The aligned runner ceiling is now 2019. Ranks remain CNRFC 96, UCRB 64,
+B120 32 and Yampa 32; output modes, monthly restart checkpoints, acceptance
+gates and existing jobs are unchanged. Twenty-four focused tests and changed-file
+Ruff passed. Submission/readiness is not simulation completion or output acceptance.
+The earlier 2016 boundary limitation below is historical and now resolved.
+
+## Continuous 2007–2015 extension and terminal boundary (2026-11-27)
+
+Readiness job 5494825 stopped before submitting any model jobs: its final
+2012-01-01 forcing manifest lacked `combined_repair` at that time. This was a
+correct fail-closed boundary check, but the resulting KeyError omitted the date.
+The check now reports the unrepaired date explicitly. No 2007–2011 model jobs
+were launched by that attempt; its failed ledger is retained.
+
+All 1,827 days of the 2012–2016 forcing campaign are now fully published,
+including summaries and subsets, and all four model chains completed 2006.
+Readiness/submission **5507281** checks the continuous 2007-01-01 through
+2016-01-01 forcing span, then submits **36 annual jobs for 2007–2015**.
+The ledger is `nwm/status/aligned_fourfield_retro_v1/extension-2007-2015.json`.
+It verifies accepted 2006 endpoints/restarts and preserves annual success
+dependencies, unchanged ranks/output modes, and isolated publication paths.
+
+The user authorized extension into the repaired 2012–2016 period, and the
+runner ceiling is 2016, but **2016 is not yet submitted**: its terminal midnight
+needs repaired 2017-01-01 forcing, which still lacks the accepted repair receipt.
+Do not silently use that unrepaired boundary or truncate the annual simulation.
+Submit 2016 once the boundary is repaired, dependent on the accepted 2015 run.
+Twenty-four focused tests and changed-file Ruff passed. Concurrency redesign
+is deferred as requested; no forcing production or scheduler changes here.
+
+## Aligned extension through 2011 (2026-11-26)
+
+All 1,826 forcing days in 2007–2011 reached `published_all_products_current`.
+The user authorized extending all four domain chains through 2011. Readiness
+and submission job **5494825** verifies hourly CONUS repair identities and all
+four subset receipts through **2012-01-01**, including the terminal midnight,
+before submitting twenty annual model jobs. Its exclusive ledger is
+`nwm/status/aligned_fourfield_retro_v1/extension-2007-2011.json`.
+
+UCRB, B120 and Yampa completed 2006 with accepted annual markers. CNRFC's
+2006 job **5485611** remains pending behind its preceding year; its 2007 job
+will depend on successful completion of 5485611. The runner then independently
+requires 2006 acceptance and the matching restart pair before execution.
+Other domains' completed predecessors receive restart checks before submission
+without an expired SLURM dependency. Later years are chained with `afterok`.
+
+The aligned authorization ceiling is 2011; no physics, output modes, restart
+cadence or resource allocations changed (96/64/32/32 ranks). Existing model
+jobs and the forcing repair batch remain untouched. Twenty-four focused tests,
+changed-file Ruff and diff checks passed. Submission is not model acceptance.
+
+## Aligned extension through 2006 (2026-11-25)
+
+All 44 annual jobs for 1991–2001 completed, with all 528 monthly acceptance
+reports passed. Each domain published 4,018 daily land and channel records and
+96,432 hourly channel records. Matching final restart pairs exist at
+2002-01-01 00 UTC. These are execution, output and restart checks, not independent
+hydrologic validation.
+
+The next authorized extension is **2002–2006**, ending 2007-01-01 00 UTC.
+Readiness/submission job **5485605** performs the checks below on shared-128.
+The existing ledger-protected readiness recipe accepts explicit start/end years
+and verifies corrected CONUS identities and all four subset receipts including
+the terminal forcing date before submitting twenty annual jobs. Its ledger is
+`nwm/status/aligned_fourfield_retro_v1/extension-2002-2006.json`.
+Completed predecessors are verified by annual acceptance and paired restart
+checks; they do not require dependencies on expired SLURM jobs. Each subsequent
+year still requires its predecessor's successful completion and acceptance.
+
+CNRFC remains at 96 MPI ranks, UCRB at 64, and B120/Yampa at 32 each (224 total).
+Monthly checkpoints, daily LDASOUT, hourly/daily CHRTOUT, isolated campaign
+paths, physics and executable remain unchanged. No old results are deleted and
+cron remains paused. The aligned authorization ceiling is now 2006; the legacy
+ceiling is unchanged. Twenty-four focused tests and changed-file Ruff passed.
+
+## Aligned extension through 2001 (2026-11-23)
+
+The user authorized extending all four domains without waiting for the full
+2002–2006 forcing campaign. At submission, UCRB/B120/Yampa annual jobs through
+1990 were completed; CNRFC's 1990 job was running. Readiness/submission job
+**5457635** checks every corrected hourly CONUS manifest and all four current
+subset identities/active-cell receipts from 1991-01-01 through **2002-01-01**,
+including the ending midnight. Derived summaries are not model inputs and do
+not block this hourly-only gate, including at the January 2002 boundary.
+
+Only if those checks pass does the controller submit **44 annual jobs**,
+1991–2001 for each domain, to the same isolated `aligned_fourfield_retro_v1`
+campaign. Each domain's first job depends on its existing 1990 job; subsequent
+years require the preceding year's success. The runner also checks the prior
+year's acceptance and paired restart and retains its forcing snapshot checks.
+Allocations remain CNRFC 96, UCRB 64, B120/Yampa 32 MPI ranks, independent
+chains, monthly checkpoints, daily LDASOUT and hourly/daily CHRTOUT. No old
+outputs/restarts are removed, no running model job is canceled and cron stays
+paused. The aligned runner's explicit authorization ceiling is now 2001;
+the legacy campaign ceiling is unchanged.
+
+Submission ledger: `nwm/status/aligned_fourfield_retro_v1/extension-1991-2001.json`.
+One-shot recipe: `nwm/work/extend-aligned-retro-1991-2001.py`. Exclusive ledger
+creation prevents duplicate submission; an interrupted submission requires
+inspection rather than blind retry. Twenty-four focused runner/extension tests
+and changed-file Ruff passed. Submission is not model-result acceptance.
+
+The readiness job passed all 4,019 dates but stopped during submission after
+creating CNRFC jobs 5457746–5457756: SLURM rejected the dependency on UCRB's
+expired completed 1990 job. B120/Yampa submission had not begun. This was not a
+forcing or model failure. Recovery controller **5466526** checks accounting,
+the accepted 1990 endpoint and paired January 1991 restart states for the other
+three domains, then submits their 33 annual jobs without an expired initial
+dependency. Subsequent annual dependencies remain `afterok`, and the runner's
+previous-year acceptance check remains mandatory. CNRFC is untouched.
+The original submitter now also verifies completed predecessors before omitting
+their dependency. A dedicated exclusive recovery ledger records every attempt:
+`nwm/status/aligned_fourfield_retro_v1/extension-1991-2001-recovery-20261124.json`.
+Recovery checks queue/accounting names to reject duplicate chains; an uncertain
+submission still requires inspection. No restart files are changed.
+
+## Aligned retro reruns through 1990 (2026-11-22)
+
+All twenty annual jobs in `aligned_fourfield_spinup_v1` passed, with sixty
+accepted monthly checkpoints per domain and complete final restart pairs at
+1986-01-01 00 UTC. This verifies execution/state/restart integrity, not independent
+scientific equilibration. Aggregate annual job runtime was 10.62 hours for
+CNRFC, 6.43 for UCRB, 4.13 for B120 and 1.17 for Yampa.
+
+The new `aligned_fourfield_retro_v1` campaign runs **1979-01-02 through
+1991-01-01 00 UTC**. January 1, 1979 remains excluded because its forcing is
+partial. The accepted 1979–1980 monthly-constrained forcing is unchanged;
+1981 onward uses the repaired four-field archive. The 1991-01-01 forcing
+boundary is available from the completed 1991–1995 repair campaign.
+
+Full-suite gate 5429933 precedes four independent two-day restart-continuation
+tests (5429934, 5429947, 5429960, 5429973). Tests verify the new spin-up donor
+checksums and active states, initialize January 1979, and compare continuous
+and warm-restarted integrations. Each domain then has twelve annual jobs chained
+with `afterok`; failed startup or annual acceptance blocks its successors.
+The ledger is `nwm/status/aligned_fourfield_retro_v1/submission.json`.
+
+Allocations are CNRFC 96, UCRB 64, B120 32 and Yampa 32 MPI ranks (224 total),
+ordinary shared-128/cnt108 without NRTRES. Physics and executable are unchanged:
+600/600 routing, fully coupled warm restarts, daily LDASOUT, hourly and daily
+CHRTOUT, calendar-day hourly stacking and monthly restart checkpoints. Each
+annual job has 120 GB scratch and a 48-hour limit; accepted monthly segments
+remain resumable. Model allocations are separate from the forcing repair budget.
+
+New outputs and restart files are isolated beneath each domain's
+`retro/aligned_fourfield_retro_v1/`, with run receipts in the matching campaign
+under `nwm/runs/`. Old outputs/restarts are not deleted or overwritten. Promotion
+requires review of the new outputs; ordinary model/forcing cron remains paused.
+The existing submitter selects this path with `--aligned-fourfield`; legacy
+cleanup/submission behavior is unchanged. Thirty-nine focused tests passed.
+The full regression gate completed with **1,262 passed, four skipped**; startup
+tests and annual chains can now proceed under their ordinary dependencies.
+
+## Aligned four-field restart of spin-up (2026-11-21)
+
+The new isolated campaign is `aligned_fourfield_spinup_v1`, covering
+1981-01-01 00 UTC through 1986-01-01 00 UTC. All four domains cold-start again;
+no old spin-up checkpoints are reused. Existing physics, output-free operation,
+monthly restart checkpoints and annual continuation checks are unchanged.
+
+| Domain | MPI ranks | Annual job IDs, 1981–1985 |
+|---|---:|---|
+| CNRFC | 64 for 1981; 96 thereafter | 5417588–5417592 |
+| UCRB | 64 | 5417593–5417597 |
+| B120 | 32 | 5417598–5417602 |
+| Yampa | 32 | 5417603–5417607 |
+
+CNRFC's pending 1982–1985 allocations were increased to 96 MPI ranks on
+2026-11-21, preserving the active 1981 run at 64 ranks and all dependencies.
+The shared-128 QOS currently allows up to 127 CPUs per job. Future submissions
+through `submit_repaired_domain_spinup.py` default to CNRFC 96, UCRB 64,
+B120/Yampa 32 ranks (224 total). No executable, runtime runner or scientific
+configuration was changed; scaling improvement remains to be measured.
+
+The first job in each chain requires gate **5417587**. Its initial manual hold
+has been replaced with an `afterok:5419245` dependency on the complete archive-edge
+publication chain. It cannot run merely because the numerical/audit job succeeds.
+It requires
+`forcing/work/combined-release-19810101-edge-v1/live/report.json` to report
+`published_all_products_current`, then checks all 1,827 input dates through the
+ending midnight for current combined-repair manifests and all four domains'
+subset identities/active-coverage receipts, following the actual CONUS→CNRFC→B120
+and CONUS→UCRB→Yampa parent hierarchy. January 3 handoff job 5419238 binds the
+completed full-grid audit 5417575 and verifies cross-boundary rainfall totals,
+physical temperatures and records temperature jumps. Failure anywhere in the
+chain blocks spin-up; success automatically enables the readiness gate and then
+the four annual chains.
+
+The submission ledger and release-gate record are under
+`nwm/status/aligned_fourfield_spinup_v1/`. Runs and restarts use this campaign
+name beneath each domain's existing `retro` directories. Ordinary cron/model
+cycles remain paused. Twelve focused runner tests pass; no shared executable
+or model physics was changed. The runner and submitter accept `--campaign`;
+the submitter accepts `--afterok` for the first year in each chain. Defaults
+remain compatible with the historical campaign below.
+
 ## Thermal forcing refresh and NRT continuation (November 2026)
 
 The user authorized independent Yampa/B120/UCRB chains after forcing publication

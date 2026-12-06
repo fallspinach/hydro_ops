@@ -1,5 +1,55 @@
 # Seasonal land-state percentile climatology
 
+## Current rebuild — November 30, 2026
+
+**December 1 review:** both domains passed their new table audits and all
+three preview dates. Daily arrays 5566084 (59 CNRFC tiles) and 5566090
+(31 UCRB tiles), monthly tables 5566087/5566093. Review evidence:
+`nwm/status/climatology-rebuild-20261130/review.json`. The renderer now selects the new tables; the complete web-image rebuild and
+deployment are tracked in [web publication](web_raster_publication.md). Preserve
+the previous tables until the cutover report confirms successful publication.
+
+Recompute CNRFC and UCRB daily soil-water/SWE percentile tables from
+`nwm/outputs/<domain>/retro/aligned_fourfield_retro_v1/daily/`. The extraction
+and preview tools now use this campaign explicitly and verify its monthly
+acceptance records point to the same output root. Do not read the older
+unqualified `retro/daily` archives or reuse existing tile histories.
+
+Reference centers remain October 1979–September 2025, padded input dates
+September 16, 1979–October 15, 2025. Preserve the 31-day windows, layer-depth
+weighting, type-8 0.5–99.5 percentiles, February 29 interpolation, missing-value
+handling and 1-mm SWE rank threshold. This rebuild changes source provenance,
+not the statistical definition. B120 and Yampa use their parent-domain tables.
+
+Run both domains independently: fresh streaming histories, 128-cell tile arrays,
+source/quantile/publication audits, then the established three preview dates.
+Use unique job-specific analysis paths; do not overwrite old tables or change
+web configuration yet. Gate tiles on accepted extraction, audits on all tiles,
+and maps on passed domain acceptance. Preserve old climatologies until the new
+products and downstream switch are accepted. No cleanup or model runs occur.
+
+Budget follows the validated setup: 8 CPUs per history extractor, 250 GB scratch
+for CNRFC and 120 GB for UCRB, six-hour limit. Tile tasks use 12 CPUs for memory,
+120 GB scratch and four hours, with at most 32 CNRFC and 16 UCRB tiles active.
+Monthly forcing calculations run independently (16 CPUs each). Failed gates
+block dependent stages; do not repeat accepted numerical stages for an unrelated
+preview or publication failure. Submission records are under
+`nwm/status/climatology-rebuild-20261130/`.
+
+Submitted chain (November 30):
+
+| Domain | Histories | Percentile array | Audit | Preview array |
+| --- | --- | --- | --- | --- |
+| CNRFC | 5566083 | 5566084 (59 tiles) | 5566085 | 5566086 |
+| UCRB | 5566089 | 5566090 (31 tiles) | 5566091 | 5566092 |
+
+The two history jobs started with the requested 8 CPUs each. Focused history,
+monthly-climatology and numerical tests passed (11 tests); Ruff, shell syntax
+and diff checks passed. Job completion alone is not a promotion gate.
+
+The November 11 sections below describe superseded source campaigns and remain
+historical evidence, not instructions to select those older products.
+
 ## UCRB production — November 11, 2026
 
 The streaming extractor, tile worker, publication audit and map preview now

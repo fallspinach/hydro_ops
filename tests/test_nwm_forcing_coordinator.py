@@ -192,3 +192,44 @@ def test_staged_convergence_depends_on_every_submitted_shard(tmp_path: Path) -> 
     }
     command = module.convergence_command(tmp_path, "python", tmp_path / "manifest.json", state)
     assert "--dependency=afterany:101:102:103" in command
+
+
+def test_aligned_catchup_routes_away_from_legacy_coordinator(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    module=load_script('update_nwm_forcing.py')
+    settings=SimpleNamespace(project_root=tmp_path,work_root=tmp_path/'forcing/work')
+    monkeypatch.setattr(module,'load_settings',lambda:settings)
+    monkeypatch.setattr(module,'cycle_window',lambda *a:('nrt',date(2026,11,23),date(2026,12,2),14,12))
+    monkeypatch.setattr(module,'require_operational_gfs',lambda root:None)
+    monkeypatch.setattr(module,'configuration',lambda root:{'revision_pipeline':'aligned_v1'})
+    monkeypatch.setattr(module.subprocess,'run',lambda *a,**k:SimpleNamespace(stdout=''))
+    monkeypatch.setattr('hydro_ops.forcing.aligned_daily_plan.latest_complete',lambda root:date(2026,11,21))
+    calls=[]
+    def submit(*args,**kwargs):
+        calls.append((args,kwargs))
+        return {'status':'planned'}
+    monkeypatch.setattr('hydro_ops.forcing.aligned_daily_plan.submit',submit)
+    monkeypatch.setattr('sys.argv',['update_nwm_forcing.py','--cycle','daily','--catchup-through','2026-12-01','--dry-run'])
+    assert module.main()==0
+    assert calls[0][0][2:4]==(date(2026,11,22),date(2026,12,1))
+    assert calls[0][1]['dry_run'] is True
+
+
+def test_aligned_daily_revisions_include_latest_complete_days(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    module=load_script('update_nwm_forcing.py')
+    settings=SimpleNamespace(project_root=tmp_path,work_root=tmp_path/'forcing/work')
+    monkeypatch.setattr(module,'load_settings',lambda:settings)
+    monkeypatch.setattr(module,'cycle_window',lambda *a:('nrt',date(2026,11,23),date(2026,12,2),14,12))
+    monkeypatch.setattr(module,'require_operational_gfs',lambda root:None)
+    monkeypatch.setattr(module,'configuration',lambda root:{'revision_pipeline':'aligned_v1'})
+    monkeypatch.setattr(module.subprocess,'run',lambda *a,**k:SimpleNamespace(stdout=''))
+    monkeypatch.setattr('hydro_ops.forcing.aligned_daily_plan.latest_complete',lambda root:date(2026,12,3))
+    calls=[]
+    def submit(*args,**kwargs):
+        calls.append(args)
+        return {'status':'planned'}
+    monkeypatch.setattr('hydro_ops.forcing.aligned_daily_plan.submit',submit)
+    monkeypatch.setattr('sys.argv',['update_nwm_forcing.py','--cycle','daily','--revisions-only','--dry-run'])
+    assert module.main()==0
+    assert calls[0][2:4]==(date(2026,11,23),date(2026,12,3))

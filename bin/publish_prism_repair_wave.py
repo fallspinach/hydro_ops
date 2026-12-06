@@ -75,28 +75,43 @@ def month_range(first, index, last=None):
     return date(year, month, 1), min(end, last) if last is not None else end
 
 
-def acquire_locks(stack, root, start, end, *, blocking=False):
+def acquire_locks(stack, root, start, end, *, blocking=False, timeout_seconds=0):
+    # Expected contention is not a corrupt publication. Optional bounded waiting
+    # is a backstop; campaign dependencies should serialize overlapping months.
+    import time
+    deadline = time.monotonic() + timeout_seconds
+    def acquire(lock, mode):
+        while True:
+            try:
+                fcntl.flock(lock, mode)
+                return
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(min(1., max(0., deadline-time.monotonic())))
     wait_flag = 0 if blocking else fcntl.LOCK_NB
     for path in [root / 'forcing/outputs/conus/.rain-repair.lock', *[
             root / f'forcing/outputs/{domain}/.subset-pilot.lock' for domain in DOMAINS], *[
             root / f'forcing/outputs/{domain}/.subset.lock' for domain in DOMAINS]]:
         lock = stack.enter_context(path.open('a'))
-        fcntl.flock(lock, fcntl.LOCK_SH | wait_flag)
+        acquire(lock, fcntl.LOCK_SH | wait_flag)
     for index in range(month_index(end, start)+1):
         month, _ = month_range(start, index)
         path = root / f'forcing/outputs/conus/.rain-repair-{month:%Y%m}.lock'
         lock = stack.enter_context(path.open('a'))
-        fcntl.flock(lock, fcntl.LOCK_EX | wait_flag)
+        acquire(lock, fcntl.LOCK_EX | wait_flag)
 
 
-def publish_subsets(root, relative, scratch):
+def publish_subsets(root, relative, scratch, stream='retro'):
     """Refresh parents before children, retaining existing receipt provenance."""
     subsets = {}
+    if stream not in ('retro', 'nrt'):
+        raise ValueError('Unsupported subset stream')
     for domain in DOMAINS:
         parent = PARENTS[domain]
-        source = root / f'forcing/outputs/{parent}/retro/hourly' / relative
+        source = root / f'forcing/outputs/{parent}/{stream}/hourly' / relative
         mask = root / f'nwm/static/domains/{domain}/masks/{domain}_masks.nc'
-        child = root / f'forcing/outputs/{domain}/retro/hourly' / relative
+        child = root / f'forcing/outputs/{domain}/{stream}/hourly' / relative
         task = (source, child, mask, digest(mask), scratch, list(fingerprint(source)))
         result = process(task)
         if result['status'] not in ('published', 'skipped'):

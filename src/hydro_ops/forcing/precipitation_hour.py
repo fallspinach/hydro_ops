@@ -42,14 +42,19 @@ def write_precipitation_output(
     quality_file: Path | None,
     mrms_quality_threshold: float,
     remap_grid_path: Path,
+    grid_values: tuple | None = None,
+    scratch_output: bool = False,
 ) -> Path:
     """Write one already-remapped precipitation composite in the operational schema."""
     valid_time = valid_time.replace(tzinfo=None)
     valid_time_text = valid_time.isoformat()
-    with Dataset(target_grid_path) as grid:
-        active = np.asarray(grid["active_domain"][:], dtype=bool)
-        latitude = np.asarray(grid["lat"][:])
-        longitude = np.asarray(grid["lon"][:])
+    if grid_values is None:
+        with Dataset(target_grid_path) as grid:
+            active = np.asarray(grid["active_domain"][:], dtype=bool)
+            latitude = np.asarray(grid["lat"][:])
+            longitude = np.asarray(grid["lon"][:])
+    else:
+        active, latitude, longitude = grid_values
     partial = output_path.with_name(f"{output_path.name}.part")
     partial.unlink(missing_ok=True)
     try:
@@ -82,10 +87,11 @@ def write_precipitation_output(
             bounds[:] = [[time[0] - 3600, time[0]]]
             chunks2 = (min(240, ny), min(288, nx))
             chunks3 = (1, *chunks2)
-            for name, values, units in (
+            coordinates = (
                 ("lat", latitude, "degrees_north"),
                 ("lon", longitude, "degrees_east"),
-            ):
+            ) if not scratch_output else ()
+            for name, values, units in coordinates:
                 variable = output.createVariable(
                     name, "f4", ("y", "x"), zlib=True, complevel=2,
                     shuffle=True, chunksizes=chunks2,
@@ -94,18 +100,21 @@ def write_precipitation_output(
                 variable.units = units
             rain = output.createVariable(
                 "RAINRATE", "f4", ("time", "y", "x"), fill_value=np.float32(-9.99e8),
-                zlib=True, complevel=2, shuffle=True, chunksizes=chunks3,
+                zlib=not scratch_output, complevel=2, shuffle=True, chunksizes=chunks3,
             )
             rain.setncatts(
                 {"standard_name": "precipitation_flux", "units": "kg/m^2/s",
                  "cell_methods": "time: mean", "coordinates": "lat lon"}
             )
+            if scratch_output:
+                rain.delncattr('coordinates')
+                output.scratch_only = 'true; geolocation supplied by target grid'
             rain[0] = np.ma.masked_where(
                 ~active | ~np.isfinite(composite.depth), composite.depth / 3600.0
             )
             source = output.createVariable(
                 "precip_source_id", "u1", ("time", "y", "x"),
-                zlib=True, complevel=2, shuffle=True, chunksizes=chunks3,
+                zlib=not scratch_output, complevel=2, shuffle=True, chunksizes=chunks3,
             )
             source.setncatts(
                 {"flag_values": np.array([0, *SOURCE_IDS.values()], dtype=np.uint8),
@@ -114,13 +123,13 @@ def write_precipitation_output(
             source[0] = np.where(active, composite.source_id, 0)
             confidence = output.createVariable(
                 "precip_confidence", "f4", ("time", "y", "x"),
-                zlib=True, complevel=2, shuffle=True, chunksizes=chunks3,
+                zlib=not scratch_output, complevel=2, shuffle=True, chunksizes=chunks3,
             )
             confidence.units = "1"
             confidence[0] = np.where(active, composite.confidence, 0)
             qc = output.createVariable(
                 "precip_qc_flags", "u2", ("time", "y", "x"),
-                zlib=True, complevel=2, shuffle=True, chunksizes=chunks3,
+                zlib=not scratch_output, complevel=2, shuffle=True, chunksizes=chunks3,
             )
             qc.setncatts(
                 {

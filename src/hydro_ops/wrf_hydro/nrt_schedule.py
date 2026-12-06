@@ -2,6 +2,7 @@
 import fcntl
 import hashlib
 import json
+import os
 import re
 import subprocess
 from datetime import UTC, datetime
@@ -10,16 +11,17 @@ from hydro_ops.wrf_hydro.production import write_json
 
 
 def command(root, dependencies, rewind_days, domain='cnrfc', mpi_ranks=64):
-    if domain not in ('cnrfc', 'b120', 'yampa', 'ucrb') or mpi_ranks not in (32, 64):
+    if domain not in ('cnrfc', 'b120', 'yampa', 'ucrb') or mpi_ranks not in ((32, 64, 96) if domain == 'cnrfc' else (32, 64)):
         raise ValueError('Unsupported daily model domain/rank selection')
     if not dependencies or not all(re.fullmatch(r'\d+', str(j)) for j in dependencies):
         raise ValueError('Explicit successful forcing/subset dependencies are required')
     if not isinstance(rewind_days, int) or rewind_days < 1:
         raise ValueError('Positive rewind required')
     args = ['sbatch', '--parsable', '--dependency=afterok:' + ':'.join(dict.fromkeys(map(str, dependencies))),
-            f'--job-name=wrfh-{domain}-nrt-daily-replay-{mpi_ranks}mpi', f'--chdir={root}']
+            f'--job-name=wrfh-{domain}-nrt-daily-replay-{mpi_ranks}mpi', f'--chdir={root}',
+            f'--ntasks={mpi_ranks}', '--mem-per-cpu=2000M']
     if domain != 'cnrfc':
-        args += [f'--ntasks={mpi_ranks}', '--kill-on-invalid-dep=yes',
+        args += ['--kill-on-invalid-dep=yes',
                  f'--output={root}/nwm/logs/{domain}-daily-cycle-%j.out']
     args += [
             str(root / 'slurm/run_cnrfc_daily_cycle.sh'), '--rewind-days', str(rewind_days),
@@ -29,8 +31,56 @@ def command(root, dependencies, rewind_days, domain='cnrfc', mpi_ranks=64):
     return args
 
 
+
+def resolve_dependencies(dependencies):
+    """Retire only accounting-proven success; retain unknown/live dependencies.
+
+    Completed jobs can expire from slurmctld before a slow sibling finishes.
+    Their successful accounting record remains authoritative for scheduling.
+    """
+    ids = list(dict.fromkeys(map(str, dependencies)))
+    if not ids or not all(re.fullmatch(r'\d+', job) for job in ids):
+        raise ValueError('Explicit numeric dependency IDs required')
+    output = subprocess.check_output([
+        'sacct', '-X', '-n', '-P', '-j', ','.join(ids),
+        '--format=JobIDRaw,State,ExitCode'], text=True)
+    completed = {}
+    for line in output.splitlines():
+        fields = line.strip().split('|')
+        if len(fields) >= 3 and fields[0] in ids:
+            job, state, code = fields[:3]
+            if state == 'COMPLETED' and code == '0:0':
+                completed[job] = {'state': state, 'exit_code': code}
+            elif state not in ('PENDING', 'RUNNING', 'COMPLETING', 'SUSPENDED', 'REQUEUED'):
+                raise ValueError(f'Dependency {job} did not succeed: {state} {code}')
+    return [job for job in ids if job not in completed], completed
+
+
+def aligned_handoff(root, domain, config):
+    """Historical promoted-state evidence, distinct from mutable daily freshness."""
+    if not config.get('canonical_handoff'):
+        return None
+    path = (root/config['canonical_handoff']).resolve()
+    path.relative_to((root/'nwm/status').resolve())
+    record = json.loads(path.read_text())
+    manifest = json.loads((root/f'nwm/static/domains/{domain}/manifest.json').read_text())
+    history_path = root/record['history_acceptance']
+    history = json.loads(history_path.read_text())
+    promotion = json.loads((root/record['promotion']).read_text())
+    if (record.get('status') != 'passed' or record.get('policy') != 'aligned_daily_handoff_v1'
+            or record.get('domain') != domain or record.get('mask_sha256') != manifest['mask_sha256']
+            or history.get('status') != 'passed' or history.get('rst_typ') != 1
+            or history.get('end') != record.get('end') or promotion.get('status') != 'promoted'
+            or hashlib.sha256(history_path.read_bytes()).hexdigest() != record['history_sha256']):
+        raise ValueError('Aligned canonical handoff is not accepted')
+    return record
+
 def require_nrt_publication(root, domain, config=None):
-    """UCRB was published by thermal refresh, not the old directory promotion."""
+    """Use the selected accepted promotion, retaining legacy history support."""
+    config_path = root/f'config/{domain}_nrt_daily.json'
+    config = config or (json.loads(config_path.read_text()) if config_path.exists() else {})
+    if aligned_handoff(root, domain, config) is not None:
+        return
     if domain != 'ucrb':
         promotion = json.loads((root / f'nwm/status/{domain}/nrt-promotion/promotion.json').read_text())
         if promotion.get('status') != 'complete':
@@ -63,7 +113,7 @@ def require_nrt_publication(root, domain, config=None):
 
 
 def require_daily_acceptance(root, domain, config):
-    if domain not in ('b120', 'yampa', 'ucrb'):
+    if domain not in ('cnrfc', 'b120', 'yampa', 'ucrb'):
         raise ValueError('Unsupported new daily model domain')
     report = json.loads((root / config['daily_acceptance']).read_text())
     manifest = json.loads((root / f'nwm/static/domains/{domain}/manifest.json').read_text())
@@ -118,7 +168,7 @@ def submit_if_enabled(root, dependencies, domain='cnrfc'):
     gate = config.get('catchup_acceptance')
     if gate and not catchup_accepted(root, domain, gate):
         return {'status': 'disabled_pending_catchup_publication', 'report': gate['report']}
-    if domain != 'cnrfc':
+    if domain != 'cnrfc' or config.get('canonical_handoff'):
         require_daily_acceptance(root, domain, config)
     state = root / f'nwm/status/{domain}/nrt-daily'
     state.mkdir(parents=True, exist_ok=True)
@@ -133,10 +183,17 @@ def submit_if_enabled(root, dependencies, domain='cnrfc'):
             return {'status': 'deferred_model_job_active'}
         args = command(root, dependencies, config.get('rewind_days', 11), domain,
                        config.get('mpi_ranks', 64 if domain in ('cnrfc', 'ucrb') else 32))
-        report = {'status': 'submitting', 'command': args}
+        pending, completed = resolve_dependencies(dependencies)
+        args = [a for a in args if not a.startswith('--dependency=')]
+        if pending:
+            args.insert(2, '--dependency=afterok:' + ':'.join(pending))
+        report = {'status': 'submitting', 'command': args,
+                  'requested_dependencies': list(map(str, dependencies)),
+                  'completed_dependencies': completed}
         write_json(record_path, report)
         try:
-            response = subprocess.check_output(args, cwd=root, text=True).strip().split(';')[0]
+            response = subprocess.check_output(args, cwd=root, text=True,
+                env={k: v for k, v in os.environ.items() if not k.startswith('SBATCH_')}).strip().split(';')[0]
             if not response.isdecimal():
                 raise ValueError('Unexpected sbatch response')
             report.update(status='submitted', job_id=response)
@@ -145,4 +202,37 @@ def submit_if_enabled(root, dependencies, domain='cnrfc'):
             raise
         finally:
             write_json(record_path, report)
+        if domain == 'cnrfc' and report.get('status') == 'submitted':
+            from hydro_ops.basin_schedule import submit_after_model
+            try:
+                report['basin_timeseries'] = submit_after_model(root, report['job_id'])
+            except Exception as error:  # noqa: BLE001 -- retain accepted model submission on downstream failure
+                report['basin_timeseries'] = {'status': 'submission_failed', 'error': str(error)}
+            write_json(record_path, report)
         return report
+
+
+def submit_forcing_followup(root, forcing_job, subset_job, state_path):
+    """Attach the model launcher to both accepted daily forcing branches."""
+    import os
+    import shlex
+    import sys
+
+    from hydro_ops.config import load_settings
+    if not all(re.fullmatch(r'\d+', str(j)) for j in (forcing_job, subset_job)):
+        raise ValueError('Successful forcing and subset dependencies required')
+    state_path.resolve().relative_to((root/'forcing/work').resolve())
+    settings = load_settings()
+    command = ['sbatch', '--parsable', '--partition=shared-128', '--qos=shared-128',
+               '--nodes=1', '--ntasks=1', '--cpus-per-task=1', '--mem-per-cpu=2000M',
+               '--time=00:15:00', '--kill-on-invalid-dep=yes',
+               f'--dependency=afterok:{forcing_job}:{subset_job}',
+               '--job-name=nwm-daily-model-launch-after-forcing',
+               f'--output={root}/nwm/logs/daily-model-launch-%j.out']
+    if settings.slurm_account:
+        command += [f'--account={settings.slurm_account}']
+    command += ['--wrap', 'source bin/project_environment.sh; exec '+shlex.join([
+        sys.executable, 'bin/submit_daily_nwm.py', '--forcing-state', str(state_path),
+        '--dependencies', str(forcing_job), str(subset_job)])]
+    return subprocess.check_output(command, cwd=root, text=True,
+        env={k:v for k,v in os.environ.items() if not k.startswith('SBATCH_')}).strip().split(';')[0]

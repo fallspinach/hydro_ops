@@ -56,6 +56,13 @@ def discover_plan(root, end=None, rewind_days=11, domain='cnrfc'):
         prior = root / f'nwm/runs/{domain}/nrt/nrt_continuation_v1'
         accepted = [json.loads(p.read_text()) for p in prior.glob('*-passed.json')]
         published_end = max((datetime.fromisoformat(r['end']) for r in accepted if r.get('passed')), default=None)
+    config_path = root/f'config/{domain}_nrt_daily.json'
+    if config_path.exists():
+        from hydro_ops.wrf_hydro.nrt_schedule import aligned_handoff
+        handoff = aligned_handoff(root, domain, json.loads(config_path.read_text()))
+        if handoff is not None:
+            accepted_end = datetime.fromisoformat(handoff['end'])
+            published_end = max(published_end, accepted_end) if published_end else accepted_end
     available = checkpoints(root / f'nwm/restarts/{domain}/nrt')
     start = choose_start(end, available, rewind_days, published_end)
     return {'start': str(start), 'end': str(end), 'desired_start': str(end-timedelta(days=rewind_days)),

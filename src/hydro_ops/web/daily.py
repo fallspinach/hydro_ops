@@ -28,18 +28,27 @@ def validate_inputs(root, request):
         pins[relative] = digest(path)
         return result
 
+    aligned = request.get('forcing_state')
+    if aligned:
+        state_path = (root / aligned).resolve()
+        state_path.relative_to(root / 'forcing/work')
+        state = read(state_path)
+        if (state.get('status') != 'completed' or not state.get('tasks')
+                or any(t.get('status') != 'accepted' for t in state['tasks'].values())):
+            raise ValueError('Aligned forcing campaign incomplete')
+
     for domain, jobs in request['jobs'].items():
         if set(jobs) != {'forcing', 'model'} or not all(str(j).isdecimal() for j in jobs.values()):
             raise ValueError('Explicit numeric forcing and model job IDs required')
         forcing_id, model_id = str(jobs['forcing']), str(jobs['model'])
         forcing_path = root / f'forcing/status/{domain}' / (
             f'sync-{forcing_id}/status.json' if domain == 'cnrfc' else f'nrt-catchup-{forcing_id}/status.json')
-        forcing = read(forcing_path)
-        if (forcing.get('status') != 'passed' or str(forcing.get('job_id')) != forcing_id
+        forcing = read(forcing_path) if not aligned else None
+        if not aligned and (forcing.get('status') != 'passed' or str(forcing.get('job_id')) != forcing_id
                 or forcing.get('failed') != 0 or forcing.get('total', 0) <= 0
                 or forcing.get('published', 0) + forcing.get('skipped', 0) != forcing['total']):
             raise ValueError('Forcing subset publication incomplete')
-        if domain == 'ucrb' and (forcing.get('domain') != domain or forcing.get('source_domain') != 'conus'):
+        if not aligned and domain == 'ucrb' and (forcing.get('domain') != domain or forcing.get('source_domain') != 'conus'):
             raise ValueError('Wrong forcing domain')
         model_path = root / f'nwm/runs/{domain}/nrt/cycles/job-{model_id}/cycle.json'
         model = read(model_path)
@@ -72,6 +81,18 @@ def validate_inputs(root, request):
             if not record or record['after'] != identity(model_file):
                 raise ValueError('Model daily output not the accepted job version')
             current += timedelta(days=1)
+        month = first.replace(day=1)
+        while month <= last:
+            next_month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
+            if next_month > last + timedelta(days=1):
+                break
+            path = root / f'forcing/outputs/{domain}/nrt/monthly/{month:%Y/%Y%m}.LDASIN_DOMAIN1.monthly'
+            subset = read(path.with_name(path.name + '.subset.json'))
+            if (subset.get('status') != 'passed' or subset.get('output_identity') != identity(path)
+                    or Path(subset['output']).resolve() != path.resolve()
+                    or subset.get('source_identity') != identity(Path(subset['source']))):
+                raise ValueError('Forcing monthly summary receipt stale')
+            month = next_month
     return pins
 
 

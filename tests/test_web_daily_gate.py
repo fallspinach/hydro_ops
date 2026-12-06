@@ -77,3 +77,21 @@ def test_rejects_changed_outputs_missing_domain_and_bad_dependency(setup):
         validate_inputs(root, missing)
     with pytest.raises(ValueError):
         dependency_command(root, root / 'request.json', '123:456')
+
+
+def test_aligned_campaign_retains_file_and_model_gates(setup):
+    root, request, records = setup
+    path = root/'forcing/work/aligned/state.json'
+    path.parent.mkdir(parents=True)
+    atomic_json(path, {'status': 'completed', 'tasks': {'review': {'status': 'accepted'}}})
+    request['forcing_state'] = str(path.relative_to(root))
+    for record in records.values():
+        record['forcing'].unlink()  # Obsolete per-domain sync reports are not required.
+    assert len(validate_inputs(root, request)) == 7
+    atomic_json(path, {'status': 'completed', 'tasks': {'review': {'status': 'failed'}}})
+    with pytest.raises(ValueError, match='campaign incomplete'):
+        validate_inputs(root, request)
+    atomic_json(path, {'status': 'completed', 'tasks': {'review': {'status': 'accepted'}}})
+    records['cnrfc']['model_file'].write_text('changed')
+    with pytest.raises(ValueError, match='accepted job version'):
+        validate_inputs(root, request)

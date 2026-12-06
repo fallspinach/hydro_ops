@@ -7,7 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from run_repaired_domain_spinup import CAMPAIGN, GATES
+from run_repaired_domain_spinup import CAMPAIGN, GATES, campaign_name
 
 from hydro_ops.wrf_hydro.production import write_json
 
@@ -15,10 +15,15 @@ from hydro_ops.wrf_hydro.production import write_json
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--submit', action='store_true')
+    parser.add_argument('--campaign', type=campaign_name, default=CAMPAIGN)
+    parser.add_argument('--afterok', type=int, help='Publication/readiness gate job for each first year')
     args = parser.parse_args()
+    if args.afterok is not None and args.afterok <= 0:
+        parser.error('A positive gate job ID is required')
     root = Path(os.environ['HYDRO_OPS_PROJECT_ROOT'])
-    plan = {'campaign': CAMPAIGN, 'years': list(range(1981, 1986)),
-            'ranks': {'cnrfc': 64, 'ucrb': 64, 'b120': 32, 'yampa': 32},
+    plan = {'campaign': args.campaign, 'readiness_gate': args.afterok,
+            'years': list(range(1981, 1986)),
+            'ranks': {'cnrfc': 96, 'ucrb': 64, 'b120': 32, 'yampa': 32},
             'forcing_repairs_modified': False, 'jobs': [], 'status': 'planned'}
     for domain, job in GATES.items():
         gate = json.loads((root / f'nwm/outputs/{domain}/tests/repaired-spinup-{job}'
@@ -28,7 +33,7 @@ def main():
     if not args.submit:
         print(json.dumps(plan, indent=2))
         return
-    directory = root / 'nwm/status' / CAMPAIGN
+    directory = root / 'nwm/status' / args.campaign
     directory.mkdir(parents=True, exist_ok=True)
     manifest = directory / 'submission.json'
     with (directory / 'submit.lock').open('a') as lock:
@@ -38,13 +43,16 @@ def main():
         plan['status'] = 'submitting'
         write_json(manifest, plan)
         for domain, ranks in plan['ranks'].items():
-            previous = None
+            previous = args.afterok
             for year in plan['years']:
                 command = ['sbatch', '--parsable', f'--ntasks={ranks}',
+                           '--account=cnt108', '--qos=shared-128',
+                           '--kill-on-invalid-dep=yes',
                            f'--job-name=wrfh-{domain}-repaired-spinup-{year}-monthly-rst']
                 if previous:
                     command.append(f'--dependency=afterok:{previous}')
-                command += ['slurm/run_repaired_domain_spinup.sh', domain, str(year)]
+                command += ['slurm/run_repaired_domain_spinup.sh', domain, str(year),
+                            '--campaign', args.campaign]
                 row = {'domain': domain, 'year': year, 'mpi_ranks': ranks,
                        'command': command, 'status': 'submission_pending'}
                 plan['jobs'].append(row)

@@ -94,3 +94,49 @@ def test_real_revision_comparison_distinguishes_pixels_from_sources(tmp_path, mo
     assert all(r['sourceContentChanged'] for r in rows)
     assert rows[0]['changedPixels'] == 1 and rows[0]['pngChanged']
     assert rows[1]['changedPixels'] == 0 and not rows[1]['pngChanged']
+
+
+def test_explicit_full_rebuild_rejects_all_old_image_reuse(module, tmp_path, monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(module, 'ROOT', tmp_path)
+    monkeypatch.setattr(module.renderer, 'TABLES', {'cnrfc': (1, 2)})
+    base = tmp_path/'base'
+    (base/'cnrfc').mkdir(parents=True)
+    (base/'provenance').mkdir()
+    for name, data in [('acceptance.json', {'status':'passed'}), ('plan.json', {'pins':{}}),
+                       ('display-policy.json', {}), ('provenance/mexico.geojson', {}),
+                       ('variables.json', {}), ('legends.json', {}),
+                       ('cnrfc/family.json', {'processing':{'codeSha256':{'old':'hash'}}}),
+                       ('cnrfc/availability.json', {'assets':[]})]:
+        atomic_json(base/name,data)
+    source = 'forcing/outputs/cnrfc/retro/daily/example'
+    item = {'source':source,'product':'forcing','resolution':'daily','date':'2025-10-01'}
+    def plan(output, *args, **kwargs):
+        output.mkdir(parents=True)
+        atomic_json(output/'plan.json', {'pins':{'new-table':[1,2,3],source:[4,5,6]},
+            'processing':{'codeSha256':{'new':'hash'}},
+            'tasks':[{'domain':'cnrfc','items':[item]}]})
+    monkeypatch.setattr(module.renderer,'plan',plan)
+    monkeypatch.setattr(module,'reusable',lambda *a: pytest.fail('Full rebuild must not reuse old PNGs'))
+    with pytest.raises(ValueError,match='explicit full rebuild'):
+        module.prepare(base,tmp_path/'ordinary',date(2025,10,1),date(2025,10,1),set(),[])
+    # Include the module's code pin under this temporary project root.
+    code=tmp_path/'builder.py';code.write_text('fixture')
+    monkeypatch.setattr(module,'__file__',str(code))
+    module.prepare(base,tmp_path/'rebuild',date(2025,10,1),date(2025,10,1),set(),[],full_rebuild=True)
+    result=module.read(tmp_path/'rebuild/cycle.json')
+    assert result['fullRebuild'] and result['reused']==[] and result['changedSources']==1
+
+
+def test_midmonth_replay_keeps_completed_month_without_earlier_daily_records(module):
+    from datetime import date
+
+    spec = {'tasks': [{'items': [
+        {'resolution': 'daily', 'date': '2026-11-17', 'source': 'old-day'},
+        {'resolution': 'daily', 'date': '2026-11-18', 'source': 'day'},
+        {'resolution': 'monthly', 'date': '2026-11-01', 'source': 'month'}]}],
+        'pins': {'old-day': [1], 'day': [2], 'month': [3], 'static': [4]}}
+    module.trim_daily_window(spec, date(2026, 11, 18), date(2026, 12, 3))
+    assert [x['source'] for x in spec['tasks'][0]['items']] == ['day', 'month']
+    assert 'old-day' not in spec['pins'] and 'static' in spec['pins']
+    assert len(spec['requestedDailyDates']) == 16

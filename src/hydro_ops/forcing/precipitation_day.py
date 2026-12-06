@@ -5,7 +5,9 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
@@ -26,14 +28,30 @@ from hydro_ops.forcing.thermodynamic_hour import build_remap_command
 from hydro_ops.forcing.weights import validate_weight_manifest
 
 
+def require_precipitation_support(valid_times, candidate_hours):
+    """Reject missing temporal support before any remapping or output writes."""
+    if not valid_times or len(valid_times) != len(candidate_hours):
+        raise ValueError("Precipitation times and candidate hours must align")
+    missing = [t.isoformat() for t, candidates in zip(valid_times, candidate_hours, strict=True)
+               if not candidates]
+    if missing:
+        raise ValueError("Missing precipitation candidates at required hours: " + ", ".join(missing))
+
+
 def _write_native_day(
-    paths: list[Path], product: str, valid_times: list[datetime], destination: Path
+    paths: list[Path], product: str, valid_times: list[datetime], destination: Path,
+    *, reuse_sources: bool = False,
 ) -> str:
     variable = "quality" if product == "mrms_quality" else "precipitation_depth"
     fields: list[xr.Dataset] = []
+    stack = ExitStack()
+    sources = {}
     try:
         for path, valid_time in zip(paths, valid_times, strict=True):
-            normalized = open_precipitation_candidate(path, product, valid_time=valid_time)
+            if reuse_sources and path not in sources:
+                sources[path] = stack.enter_context(xr.open_dataset(path, mask_and_scale=True, decode_times=True))
+            normalized = open_precipitation_candidate(
+                path, product, valid_time=valid_time, **({'source': sources[path]} if reuse_sources else {}))
             fields.append(normalized[[variable]].load())
             normalized.close()
         combined = xr.concat(fields, dim="time")
@@ -55,6 +73,7 @@ def _write_native_day(
     finally:
         for field in fields:
             field.close()
+        stack.close()
     return variable
 
 
@@ -254,6 +273,9 @@ def process_precipitation_day(
     stage4_six_hour_weights: Path | None = None,
     cnrfc_mask_path: Path | None = None,
     cnrfc_policy_start: datetime = CNRFC_STAGE4_POLICY_START,
+    scratch_optimized: bool = False,
+    timing: dict | None = None,
+    stage4_mask_bank: Path | None = None,
 ) -> list[Path]:
     """Apply each static remapping operator once to a contiguous multi-hour batch."""
     if not valid_times or len(valid_times) != len(candidate_hours):
@@ -266,8 +288,7 @@ def process_precipitation_day(
         if (later - earlier).total_seconds() != 3600:
             raise ValueError("Batch valid times must be chronological and contiguous")
     products = set().union(*(set(hour) for hour in candidate_hours))
-    if not products or any(not hour for hour in candidate_hours):
-        raise ValueError("Every batch hour must have at least one precipitation candidate")
+    require_precipitation_support(valid_times, candidate_hours)
     if products != set(weight_paths):
         raise ValueError("Every batch candidate requires exactly one weight matrix")
     has_quality = any(path is not None for path in quality_hours)
@@ -284,6 +305,10 @@ def process_precipitation_day(
         raise FileExistsError("One or more batch precipitation outputs already exist; use --force")
 
     constraints = stage4_six_hour_paths or {}
+    if scratch_optimized:
+        constraints = {end: path for end, path in constraints.items() if end >= cnrfc_policy_start}
+    metrics = timing if timing is not None else {}
+    metrics.update(native_seconds={}, remap_seconds={})
     if constraints and (stage4_six_hour_weights is None or cnrfc_mask_path is None):
         raise ValueError("Stage-IV six-hour constraints require weights and a CNRFC mask")
     items = sorted(products)
@@ -299,12 +324,21 @@ def process_precipitation_day(
 
         def run_remap(item: tuple[str, list[str], Path]) -> None:
             product, command, native = item
+            started = time.monotonic()
             try:
-                subprocess.run(command, check=True, capture_output=True, text=True)
+                if stage4_mask_bank is not None and product in ('stage4_archive', 'stage4_realtime'):
+                    from hydro_ops.forcing.stage4_mask_weights import remap_with_bank
+                    metrics.setdefault('mask_weights', {})[product] = remap_with_bank(
+                        command, native, stage4_mask_bank, weight_paths[product], remap_grid_path)
+                else:
+                    result = subprocess.run(command, check=True, capture_output=True, text=True)
+                    metrics.setdefault('remap_diagnostics', {})[product] = (
+                        getattr(result, 'stdout', '')+getattr(result, 'stderr', ''))
             except subprocess.CalledProcessError as error:
                 details = (error.stderr or error.stdout or "no CDO diagnostic").strip()
                 raise RuntimeError(f"CDO {product} batch remapping failed: {details}") from error
             native.unlink()
+            metrics['remap_seconds'][product] = time.monotonic()-started
 
         for product in items:
             if product == "mrms_quality":
@@ -344,7 +378,9 @@ def process_precipitation_day(
                 )
             native = temp / f"{product}.native.nc"
             remapped = temp / f"{product}.remapped.nc"
-            variable = _write_native_day(paths, product, product_times, native)
+            started = time.monotonic()
+            variable = _write_native_day(paths, product, product_times, native,
+                                         reuse_sources=scratch_optimized)
             if product.startswith("stage4_"):
                 _attach_source_corners(native, weights)
             command = build_remap_command(
@@ -355,6 +391,7 @@ def process_precipitation_day(
                 if not source_grid.exists():
                     _write_source_scrip(weights, source_grid)
                 command.insert(-2, f"-setgrid,{source_grid}")
+            metrics['native_seconds'][product] = time.monotonic()-started
             item = (product, command, native)
             if remap_workers == 1:
                 run_remap(item)
@@ -371,6 +408,11 @@ def process_precipitation_day(
             product: xr.open_dataset(path, mask_and_scale=True)
             for product, path in remapped_paths.items()
         }
+        grid_values = None
+        if scratch_optimized:
+            with Dataset(target_grid_path) as grid:
+                grid_values = (np.asarray(grid['active_domain'][:], dtype=bool), None, None)
+        metrics.update(composite_seconds=0.0, writer_seconds=0.0)
         try:
             cnrfc_mask: np.ndarray | None = None
             if cnrfc_mask_path is not None and valid_times[-1] >= cnrfc_policy_start:
@@ -380,6 +422,7 @@ def process_precipitation_day(
                 ).shape
                 cnrfc_mask = _load_cnrf_mask(cnrfc_mask_path, sample_shape)
             for index, valid_time in enumerate(valid_times):
+                started = time.monotonic()
                 remapped_values = {
                     product: _target_field(datasets[product], variables[product], valid_time)
                     for product in candidate_hours[index]
@@ -399,6 +442,8 @@ def process_precipitation_day(
                         else None
                     ),
                 )
+                metrics['composite_seconds'] += time.monotonic()-started
+                started = time.monotonic()
                 write_precipitation_output(
                     composite,
                     target_grid_path,
@@ -408,6 +453,7 @@ def process_precipitation_day(
                     quality_file=quality_hours[index],
                     mrms_quality_threshold=mrms_quality_threshold,
                     remap_grid_path=remap_grid_path,
+                    **({'grid_values': grid_values, 'scratch_output': True} if scratch_optimized else {}),
                 )
                 with Dataset(outputs[index], "a") as output:
                     output.setncattr("precipitation_remap_mode", "daily_batch")
@@ -417,6 +463,8 @@ def process_precipitation_day(
                             "hourly Stage-IV rejected; six-hour totals used where available; "
                             "otherwise retain non-Stage-IV composite",
                         )
+                metrics['writer_seconds'] += time.monotonic()-started
+            started = time.monotonic()
             if constraints:
                 assert cnrfc_mask is not None
                 index_by_time = {valid: index for index, valid in enumerate(valid_times)}
@@ -431,6 +479,7 @@ def process_precipitation_day(
                         constraint_path=constraint_path,
                         constraint_end=end,
                     )
+            metrics['six_hour_reconciliation_seconds'] = time.monotonic()-started
         finally:
             for dataset in datasets.values():
                 dataset.close()

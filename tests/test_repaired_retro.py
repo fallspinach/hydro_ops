@@ -30,3 +30,42 @@ def test_cleanup_preserves_spinup_tests_and_conus(tmp_path, monkeypatch):
     for p in keep+remove:
         (tmp_path/p).mkdir(parents=True)
     assert set(cleanup.targets(tmp_path)) == {tmp_path/p for p in remove}
+
+
+def test_aligned_roots_are_isolated_and_bounded(tmp_path, monkeypatch):
+    production, _ = tools(monkeypatch)
+    campaign = 'aligned_fourfield_retro_v1'
+    for domain in ('cnrfc', 'ucrb', 'b120', 'yampa'):
+        assert production.publication_roots(tmp_path, campaign, domain=domain) == (
+            tmp_path/'nwm/outputs'/domain/'retro'/campaign,
+            tmp_path/'nwm/restarts'/domain/'retro'/campaign)
+        with pytest.raises(ValueError, match='explicit initialization'):
+            production.run(tmp_path, 1979, campaign=campaign, domain=domain)
+        for year in (1991, 2001, 2002, 2006, 2007, 2011, 2012, 2016, 2018, 2019, 2020, 2025):
+            with pytest.raises(ValueError, match='explicit initialization'):
+                production.run(tmp_path, year, campaign=campaign, domain=domain)
+        with pytest.raises(ValueError, match='through 2025'):
+            production.run(tmp_path, 2026, campaign=campaign, domain=domain)
+        with pytest.raises(ValueError, match='explicit initialization'):
+            production.run(tmp_path, 2026, campaign=campaign, domain=domain, end_date='2026-04-18')
+        for end in ('2026-04-19', '2027-01-01'):
+            with pytest.raises(ValueError, match='explicit 2026-04-18'):
+                production.run(tmp_path, 2026, campaign=campaign, domain=domain, end_date=end)
+    with pytest.raises(ValueError):
+        production.publication_roots(tmp_path, campaign, domain='conus')
+    with pytest.raises(ValueError):
+        production.publication_roots(tmp_path, campaign, stream='nrt')
+
+
+def test_aligned_nrt_roots_and_missing_gate(tmp_path, monkeypatch):
+    production, _ = tools(monkeypatch)
+    campaign = 'aligned_fourfield_nrt_v1'
+    for domain in ('cnrfc', 'ucrb', 'b120', 'yampa'):
+        assert production.publication_roots(tmp_path, campaign, 'nrt', domain) == (
+            tmp_path/'nwm/outputs'/domain/'nrt'/campaign,
+            tmp_path/'nwm/restarts'/domain/'nrt'/campaign)
+        with pytest.raises(ValueError, match='audited April18-Nov1'):
+            production.run(tmp_path, 2026, campaign=campaign, stream='nrt', domain=domain,
+                           start_date='2026-04-18', end_date='2026-05-01')
+    with pytest.raises(ValueError):
+        production.publication_roots(tmp_path, campaign, 'retro')

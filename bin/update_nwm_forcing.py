@@ -104,6 +104,8 @@ def main() -> int:
         help="use the existing source archive (for explicit historical retro windows)",
     )
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument('--catchup-through', type=date.fromisoformat,
+                        help='Bounded aligned daily catch-up through a completed UTC date')
     parser.add_argument('--skip-model-runs', action='store_true',
                         help='Suppress downstream model submissions for this cycle and its continuation')
     parser.add_argument('--replay-workspace', type=Path, help='Accepted isolated replay for a bounded canary')
@@ -112,6 +114,10 @@ def main() -> int:
     parser.add_argument("--revisions-only", action="store_true",
                         help="Internal daily continuation after latest-hour publication")
     args = parser.parse_args()
+    if args.catchup_through and (args.cycle != 'daily' or args.revisions_only
+            or args.start or args.end or args.replay_workspace or args.skip_source_refresh
+            or args.dependency or args.catchup_through >= datetime.now(UTC).date()):
+        parser.error('--catchup-through requires a daily cycle and a completed UTC date')
     if bool(args.replay_workspace) != bool(args.replay_day):
         parser.error('Supply both --replay-workspace and --replay-day')
     if args.replay_after and (not args.replay_workspace or not args.replay_after.isdecimal()):
@@ -161,6 +167,39 @@ def main() -> int:
             return 0
         if args.replay_workspace:
             return bounded_replay(settings, args, stream)
+        if stream == 'nrt' and (args.catchup_through or args.revisions_only):
+            if configuration(settings.project_root).get('revision_pipeline') == 'aligned_v1':
+                from hydro_ops.forcing.aligned_daily_plan import latest_complete, submit
+                require_operational_gfs(settings.project_root)
+                last = latest_complete(settings.project_root)
+                first = last + timedelta(days=1) if args.catchup_through else start
+                # The latest-hour worker may already have completed newer days
+                # than the legacy two-day lag. Include their daily reductions.
+                stop = args.catchup_through or last
+                if stop < first:
+                    print(json.dumps({'status': 'unchanged', 'latest_complete_day': str(last)}))
+                    return 0
+                workspace = settings.project_root/'forcing/work'/(
+                    'aligned-daily-coordinator-'+datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ'))
+                result = submit(settings.project_root, workspace, first, stop,
+                                sys.executable, dry_run=args.dry_run)
+                if args.revisions_only and not args.skip_model_runs and not args.dry_run:
+                    from hydro_ops.wrf_hydro.nrt_schedule import submit_forcing_followup
+                    parents = []
+                    for path in settings.work_root.glob('nwm-latest-cycle-daily-*.json'):
+                        record = json.loads(path.read_text())
+                        if record.get('revision_launcher_job_id') == os.environ.get('SLURM_JOB_ID'):
+                            parents.append(record)
+                    if len(parents) != 1 or not parents[0].get('cnrfc_hourly_job_id'):
+                        raise ValueError('Daily model launch requires its exact latest-subset parent')
+                    result['model_launcher_job_id'] = submit_forcing_followup(
+                        settings.project_root, result['controller_job_id'],
+                        parents[0]['cnrfc_hourly_job_id'], workspace/'state.json')
+                    (workspace/'model-followup.json').write_text(json.dumps(result, indent=2)+'\n')
+                print(json.dumps(result, indent=2))
+                return 0
+            if args.catchup_through:
+                parser.error('Bounded catch-up requires the aligned revision pipeline')
         nominal_start = start
         backlog = []
         if args.cycle == 'monthly-retro' and not explicit_window:
@@ -196,6 +235,11 @@ def main() -> int:
         if stream == "nrt":
             require_operational_gfs(settings.project_root)
             config = configuration(settings.project_root)
+            if args.cycle == 'daily' and config.get('revision_pipeline') == 'aligned_v1':
+                plan['routine_revision_replay'] = {
+                    'pipeline': 'aligned_v1', 'after': 'latest-hour acceptance',
+                    'end': 'latest accepted complete day', 'block_days': 3,
+                    'model_runs': False, 'cron_activation': False}
             plan["recent_nrt_gfs_requested"] = bool(config.get("enabled"))
             plan["recent_nrt_gfs_active"] = activation(settings.project_root)
             if plan["recent_nrt_gfs_active"]:
@@ -215,16 +259,19 @@ def main() -> int:
                    for line in active):
                 print('SKIP active source acquisition; avoid concurrent canonical writers')
                 return 0
-            worker_partition = os.environ.get('HYDRO_OPS_NRT_PARTITION', 'compute-128')
+            worker_partition = os.environ.get('HYDRO_OPS_NRT_PARTITION', 'shared-128')
             plan['latest_worker_partition'] = worker_partition
             latest_limit = latest_time_limit()
             plan['latest_time_limit'] = latest_limit
             command = ['sbatch', '--parsable', f'--partition={worker_partition}',
-                       '--nodes=1', '--ntasks=1', '--cpus-per-task=128', '--tmp=240000',
+                       '--nodes=1', '--ntasks=1', '--cpus-per-task=64',
+                       '--mem-per-cpu=2000M', '--tmp=160000',
                        f'--time={latest_limit}', f'--job-name=nwm-cycle-{args.cycle}-latest-hour',
                        f'--output={settings.log_root}/nrt-latest-extension-%j.out',
                        '--wrap', 'source bin/project_environment.sh; exec ' +
                        shlex.join([sys.executable, 'bin/run_latest_nrt.py'])]
+            if worker_partition == 'shared-128':
+                command.insert(1, '--qos=shared-128')
             if settings.slurm_account:
                 command.insert(1, f'--account={settings.slurm_account}')
             print(shlex.join(command))
@@ -236,7 +283,8 @@ def main() -> int:
             manifest.write_text(json.dumps(plan, indent=2)+'\n')
             if args.cycle == 'daily':
                 follow = ['sbatch', '--parsable', f'--partition={settings.slurm_partition}',
-                          '--nodes=1', '--ntasks=1', '--cpus-per-task=1', '--time=00:30:00',
+                          '--nodes=1', '--ntasks=1', '--cpus-per-task=1',
+                          '--mem-per-cpu=2000M', '--time=00:30:00',
                           f'--dependency=afterok:{job}', '--job-name=nrt-daily-revision-launch',
                           f'--output={settings.log_root}/nrt-daily-revision-launch-%j.out',
                           '--wrap', 'source bin/project_environment.sh; exec ' + shlex.join([
@@ -253,7 +301,9 @@ def main() -> int:
                 plan['cnrfc_sync_frequency'] = 'all' if args.cycle == 'six-hourly' else 'hourly'
                 plan['cnrfc_hourly_job_id'] = submit_cnrfc(
                     settings.project_root, stream='nrt', frequency=plan['cnrfc_sync_frequency'], after=job,
-                    partition=settings.slurm_partition, account=settings.slurm_account)
+                    partition=settings.slurm_partition, account=settings.slurm_account,
+                    require_success=True, extension_report=(
+                        settings.project_root / f"forcing/status/nrt-gfs/extension-{job}.json"))
             except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
                 plan['cnrfc_submission_error'] = str(error)
             manifest.write_text(json.dumps(plan, indent=2)+'\n')

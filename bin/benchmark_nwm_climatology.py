@@ -35,6 +35,11 @@ from hydro_ops.wrf_hydro.production import write_json
 
 FIELDS = ('SOIL_WATER', 'SNEQV')
 TIME_UNITS = 'days since 1970-01-01 00:00:00'
+MODEL_CAMPAIGN = 'aligned_fourfield_retro_v1'
+
+
+def model_daily_source(root, domain, day):
+    return Path(root)/f'nwm/outputs/{domain}/retro/{MODEL_CAMPAIGN}/daily'/day.strftime('%Y/%m/%Y%m%d.LDASOUT_DOMAIN1.daily')
 
 
 def identity(path):
@@ -55,7 +60,7 @@ def extract_year(task):
     root, work = Path(root), Path(work)
     started = time.monotonic()
     # Verify the documented layer thicknesses against each monthly run namelist.
-    campaign = 'repaired_rain_retro_v1' if domain in ('cnrfc', 'ucrb') else 'production_v1'
+    campaign = MODEL_CAMPAIGN
     for month in sorted({d[:7].replace('-', '') for d in day_strings}):
         folder = root / f'nwm/runs/{domain}/retro/{campaign}' / month
         acceptance = json.loads((folder / 'accepted.json').read_text())
@@ -71,7 +76,7 @@ def extract_year(task):
     records = []
     for row, stamp in enumerate(day_strings):
         day = date.fromisoformat(stamp)
-        source = root / f'nwm/outputs/{domain}/retro/daily' / day.strftime('%Y/%m/%Y%m%d.LDASOUT_DOMAIN1.daily')
+        source = model_daily_source(root, domain, day)
         before = identity(source)
         with Dataset(source) as ds:
             if len(ds.dimensions['time']) != 1 or getattr(ds, 'day_definition', '') != 'model_interval':
@@ -278,7 +283,7 @@ def main():
         mask_path = root / 'nwm/static/domains/cnrfc/masks/cnrfc_masks.nc'
         mask_identity = identity(mask_path)
         tiles = []
-        first = root / 'nwm/outputs/cnrfc/retro/daily' / all_dates[0].strftime('%Y/%m/%Y%m%d.LDASOUT_DOMAIN1.daily')
+        first = model_daily_source(root, 'cnrfc', all_dates[0])
         with Dataset(mask_path) as mask, Dataset(first) as ds:
             active = np.asarray(mask['model_mask'][:], dtype=bool)
             lat, lon = mask['lat'][:], mask['lon'][:]

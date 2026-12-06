@@ -59,3 +59,21 @@ def test_submission_uncertainty_blocks_duplicates(tmp_path, monkeypatch):
     with pytest.raises(OSError):
         submit_if_enabled(tmp_path, state(), '10')
     assert submit_if_enabled(tmp_path, state(), '10')['status'] == 'already_recorded'
+
+
+def test_aligned_launcher_uses_exact_models_and_independent_dependencies(tmp_path, monkeypatch):
+    (tmp_path/'config').mkdir()
+    atomic_json(tmp_path/'config/web_daily.json', {'enabled': True, 'mode': 'plan-only'})
+    s = {'cycle': 'daily', 'stream': 'nrt', 'forcing_state': 'forcing/work/cycle/state.json',
+         'forcing_job': '100', 'domains': {
+             'cnrfc': {'status': 'submitted', 'job_id': '101'},
+             'ucrb': {'status': 'submitted', 'job_id': '102'},
+             'b120': {'status': 'failed'}}}
+    calls = []
+    monkeypatch.setattr('hydro_ops.web.schedule.subprocess.check_output',
+                        lambda command, **kwargs: calls.append(command) or '103')
+    assert submit_if_enabled(tmp_path, s, '99')['status'] == 'submitted'
+    assert '--dependency=afterok:101:102' in calls[0]
+    payload = json.loads((tmp_path/'web/status/daily/submissions/99/jobs.json').read_text())
+    assert payload['forcing_state'] == s['forcing_state']
+    assert payload['jobs']['cnrfc']['model'] == '101'

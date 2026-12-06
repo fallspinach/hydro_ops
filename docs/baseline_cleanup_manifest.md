@@ -1,5 +1,81 @@
 # Explicit baseline cleanup plan
 
+## Completed retro campaign review — November 30, 2026
+
+**December 1 retry:** job 5572708 stopped before creating a deletion journal;
+no files were removed. Compute-node probe **5582671** reproduced the cause:
+`st_dev` differs across clients of the same shared filesystem, while inode,
+size, mtime and link count match. Device numbers are not persistent
+file identifiers. The executor now requires each current target to be on the
+current project filesystem and compares inode, logical size, mtime and hard-link count across hosts. Physical
+allocation is used for space estimates, not file identity. Current-production inode protection and hard-link accounting remain
+within that verified filesystem. Plan approval additionally pins SHA-256 for
+all four plan files; altered content is rejected even if size/mtime are restored.
+
+Retry **5582680** also stopped before deletion: physical allocation counts on
+newly copied plan files changed as writes settled. Plan checksums and logical
+identities matched. That bookkeeping is now excluded from identity comparisons,
+with its own regression test.
+
+User-authorized retry **5582681** refreshes the unchanged **66,076-file forcing-only
+scope** into `plan-retry-5582681/`, under this campaign's cleanup status directory,
+then performs the complete replacement/evidence/target preflight before deletion.
+The old plan, approval and failed-job log are preserved. No new model outputs,
+climatologies or other paths are added. The retry's `execution.json` and durable
+`deletion-journal.jsonl` are authoritative; `retry.json` points to the refreshed
+plan. Fifteen focused tests passed, including cross-node mount IDs, actual
+cross-filesystem rejection, same-stat content alteration, and hard links.
+
+Read-only inventory 5565187 completed with no scan errors. The next planner,
+`bin/plan_completed_retro_cleanup.py`, consumes its explicit file ledger instead
+of recursively deleting workspaces. This is a new review-only plan format;
+**do not pass it to the historical cleanup executors**.
+
+Planning job **5567408** writes
+`forcing/status/cleanup/retro-completion-20261130/plan-5567408/`.
+Six focused checks passed, covering protected paths, changed inventory files,
+current-inode retention and deferred model outputs.
+
+On December 1 the user approved the forcing-only group: **66,076 paths**,
+with approximately **219.7 TB** reclaimable allocated storage. Cleanup job
+**5572708** waits for NRT controller 5567598 to finish (`afterany`), then
+`bin/execute_completed_retro_cleanup.py` rechecks queued/running consumers,
+all selected identities, accepted replacements and retained evidence before
+deleting anything. Any failed check stops execution. The approval pins the
+reviewed plan files; `approval.json`, `submission.json`, `execution.json` and
+`deletion-journal.jsonl` reside in the plan directory. Historical release retry
+paths are retired before removing their payloads. No model outputs, checkpoints,
+climatologies, blocked entries or evidence are authorized for deletion. An
+interrupted deletion requires journal review, not automatic retry. Eleven focused
+planner/executor tests pass, including replacement/evidence changes and hard links.
+
+Scope: dated numerical payloads in completed, fully finalized retro combined
+release workspaces, their exactly referenced raw candidates, and old unqualified
+daily/hourly model outputs with matching accepted replacements. Every selected
+file must still match the inventory identity and hard-link count. Forcing
+replacement evidence includes the current publication transaction, manifest,
+static-mask acceptance chain and derived-product completion. All supporting
+JSON is retained and hashed. No numerical revalidation is repeated.
+
+Old model outputs are listed separately as `deferred_model_cutover`: matched
+new campaign outputs and monthly acceptance do not by themselves establish that
+all downstream readers have switched. In particular, the web raster setup still
+selects the older climatology. Preserve these outputs until that cutover passes.
+All restart/spin-up files, climatologies, NRT workspaces, current archives,
+source inputs and unreviewed experiments remain excluded. Preserve 1979–1980
+and the April 18, 2026 forcing boundary in this first plan.
+
+Output includes file-level `entries.jsonl`, `replacement-proofs.json`,
+`retained-evidence.json` and `report.json`. Reclaimable allocated bytes count only
+inodes whose complete hard-link count appears among eligible deletions. Thus
+cross-workspace duplicates and links outside the plan do not inflate savings.
+The estimate remains subject to filesystem snapshots/deduplication.
+
+No deletion is authorized by planning. A subsequent execution requires explicit
+approval, fresh job/consumer review, identity/evidence revalidation, retirement
+of affected historical retry paths, and a durable deletion journal. Keep accepted
+audit evidence even after retiring its numerical originals/candidates.
+
 `bin/plan_baseline_cleanup.py` is read-only with respect to forcing data. It has
 no deletion option. It creates a JSON inventory listing each eligible baseline
 NetCDF and manifest sidecar by absolute path and inode/size/mtime identity.

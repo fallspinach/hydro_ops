@@ -12,8 +12,15 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
-from benchmark_nwm_climatology import digest, identity, publish, write_history
-from benchmark_nwm_history_stream import derive
+from benchmark_nwm_climatology import (
+    MODEL_CAMPAIGN,
+    digest,
+    identity,
+    model_daily_source,
+    publish,
+    write_history,
+)
+from benchmark_nwm_history_stream import accepted_month, derive
 from matplotlib.colors import BoundaryNorm
 from netCDF4 import Dataset
 
@@ -44,17 +51,15 @@ def main():
         acceptance = json.loads((root / f'nwm/status/{domain}/climatology/tiles-{args.array_job}/acceptance.json').read_text())
         if acceptance['status'] != 'passed':
             raise ValueError('Climatology acceptance required')
-        if acceptance.get('source_model_campaign') != 'repaired_rain_retro_v1':
+        if acceptance.get('source_model_campaign') != MODEL_CAMPAIGN:
             raise ValueError('Corrected-run climatology required; old tables must not be mixed with reruns')
         if acceptance.get('domain', 'cnrfc') != domain:
             raise ValueError('Climatology domain mismatch')
         mask_path = root / f'nwm/static/domains/{domain}/masks/{domain}_masks.nc'
         if digest(mask_path) != acceptance['mask_sha256']:
             raise ValueError('Mask changed')
-        monthly = root / f'nwm/runs/{domain}/retro/repaired_rain_retro_v1' / day.strftime('%Y%m') / 'accepted.json'
-        if not json.loads(monthly.read_text()).get('passed'):
-            raise ValueError('Unaccepted model month')
-        source = root / f'nwm/outputs/{domain}/retro/daily' / day.strftime('%Y/%m/%Y%m%d.LDASOUT_DOMAIN1.daily')
+        accepted_month(root, day.strftime('%Y%m'), domain)
+        source = model_daily_source(root, domain, day)
         before = identity(source)
         history_plan = json.loads((root / f'nwm/status/{domain}/climatology' /
                                    f'history-stream-{acceptance["history_job"]}/plan.json').read_text())

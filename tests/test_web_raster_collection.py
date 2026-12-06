@@ -50,3 +50,25 @@ def test_exclusive_stream_selection(monkeypatch):
         selected = module.select_exclusive_streams(inputs)
         assert len(selected) == 3
         assert [a['stream'] for a in selected if a['product'] == 'forcing' and a['date'] == '2026-04-01'] == ['retro']
+
+
+def test_current_campaign_month_and_partial_month_acceptance(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]/'bin'))
+    m = load_script('build_web_raster_collection.py')
+    assert m.TABLES == {'cnrfc': (5566084, 5566087), 'ucrb': (5566090, 5566093)}
+    outputs = m.source_directory(tmp_path, 'nwm', 'cnrfc', 'retro', 'daily')
+    assert outputs.parent.name == 'aligned_fourfield_retro_v1'
+    assert m.source_directory(tmp_path, 'nwm', 'cnrfc', 'nrt', 'daily') == tmp_path/'nwm/outputs/cnrfc/nrt/daily'
+    path = tmp_path/f'nwm/runs/cnrfc/retro/{m.MODEL_CAMPAIGN}/20260401-20260418/accepted.json'
+    path.parent.mkdir(parents=True)
+    data = {'passed': True, 'stream': 'retro', 'outputs': str(outputs.parent),
+            'start': '2026-04-01 00:00:00', 'end': '2026-04-18 00:00:00'}
+    path.write_text(json.dumps(data))
+    assert m.model_acceptance(tmp_path, 'cnrfc', date(2026,4,17)) == path
+    with pytest.raises(ValueError):
+        m.model_acceptance(tmp_path, 'cnrfc', date(2026,4,18))
+    data['outputs'] = str(tmp_path/'nwm/outputs/cnrfc/retro')
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError):
+        m.model_acceptance(tmp_path, 'cnrfc', date(2026,4,17))

@@ -75,6 +75,8 @@ def test_domains_submit_independently_with_own_dependency_and_once_per_day(tmp_p
     def output(args, **kwargs):
         if args[0] == 'squeue':
             return 'wrfh-cnrfc-nrt-daily-replay-64mpi\n'
+        if args[0] == 'sacct':
+            return ''  # accounting lag retains explicit live dependency
         calls.append(args)
         return str(100 + len(calls))
     monkeypatch.setattr('subprocess.check_output', output)
@@ -95,3 +97,125 @@ def test_ucrb_canonical_refresh_gate(tmp_path):
     write_json(journal, {'status': 'publishing', 'files': [{}]})
     with pytest.raises(ValueError, match='not accepted'):
         require_nrt_publication(tmp_path, 'ucrb')
+
+
+def test_aligned_handoff_overrides_stale_daily_endpoint(tmp_path):
+    from hydro_ops.wrf_hydro.nrt_schedule import aligned_handoff
+    config = ready(tmp_path, 'b120')
+    history = tmp_path/'nwm/status/history.json'
+    write_json(history, {'status':'passed', 'rst_typ':1, 'end':'2026-11-18 00:00:00'})
+    promotion = tmp_path/'nwm/status/aligned/promotion.json'
+    write_json(promotion, {'status':'promoted'})
+    handoff = tmp_path/'nwm/status/aligned/handoff.json'
+    write_json(handoff, {'status':'passed','policy':'aligned_daily_handoff_v1','domain':'b120',
+        'mask_sha256':'b120','history_acceptance':str(history.relative_to(tmp_path)),
+        'history_sha256':hashlib.sha256(history.read_bytes()).hexdigest(),
+        'promotion':str(promotion.relative_to(tmp_path)),'end':'2026-11-18 00:00:00'})
+    config['canonical_handoff']=str(handoff.relative_to(tmp_path))
+    write_json(tmp_path/'config/b120_nrt_daily.json',config)
+    assert aligned_handoff(tmp_path,'b120',config)['end']=='2026-11-18 00:00:00'
+    write_json(tmp_path/'nwm/status/b120/nrt-daily/latest.json',{'status':'complete','end':'2026-11-17 00:00:00'})
+    forcing=tmp_path/'forcing/outputs/b120/nrt/hourly/2026/12/20261204.LDASIN_DOMAIN1'
+    forcing.parent.mkdir(parents=True);forcing.touch()
+    initial=datetime(2026,11,18)
+    folder=tmp_path/'nwm/restarts/b120/nrt/2026/11';folder.mkdir(parents=True)
+    for name in restart_names(initial):(folder/name).touch()
+    plan=discover_plan(tmp_path,domain='b120')
+    assert plan['start']==str(initial) and plan['previous_end']==str(initial)
+    write_json(history, {'status':'failed'})
+    with pytest.raises(ValueError,match='handoff'):
+        aligned_handoff(tmp_path,'b120',config)
+
+
+def test_cnrfc_96_rank_daily_command(tmp_path):
+    from hydro_ops.wrf_hydro.nrt_schedule import command
+    args=command(tmp_path,['123'],11,domain='cnrfc',mpi_ranks=96)
+    assert '--ntasks=96' in args and '--snapshot-forcing' in args
+    assert '--mem-per-cpu=2000M' in args
+    with pytest.raises(ValueError):
+        command(tmp_path,['123'],11,domain='b120',mpi_ranks=96)
+
+
+def test_daily_followup_requires_both_forcing_dependencies(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from hydro_ops.wrf_hydro.nrt_schedule import submit_forcing_followup
+    calls=[]
+    monkeypatch.setattr('hydro_ops.config.load_settings',lambda:SimpleNamespace(slurm_account=''))
+    monkeypatch.setattr('subprocess.check_output',lambda args,**kw:calls.append((args,kw)) or '99\n')
+    monkeypatch.setenv('SBATCH_RESERVATION','must-not-inherit')
+    assert submit_forcing_followup(tmp_path,'12','13',tmp_path/'forcing/work/a/state.json')=='99'
+    args,kw=calls[0]
+    assert '--dependency=afterok:12:13' in args
+    assert 'SBATCH_RESERVATION' not in kw['env']
+    assert 'submit_daily_nwm.py' in args[-1]
+    with pytest.raises(ValueError):
+        submit_forcing_followup(tmp_path,'12','bad',tmp_path/'forcing/work/a/state.json')
+
+
+@pytest.mark.parametrize('domain', ['b120', 'yampa'])
+def test_modern_handoff_replaces_legacy_flag_but_requires_snapshot(tmp_path, monkeypatch, domain):
+    import importlib
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / 'bin'))
+    runner = importlib.import_module('run_cnrfc_production')
+    gate = tmp_path / 'gate.json'
+    write_json(gate, {'status': 'passed', 'domain': domain, 'restart_equivalence': 'passed'})
+    write_json(tmp_path / f'config/{domain}_nrt_daily.json',
+               {'canonical_handoff': 'gate.json', 'archive_gate': 'gate.json'})
+    args = {'campaign': 'nrt_continuation_v1', 'stream': 'nrt', 'domain': domain,
+            'archive_gate': gate, 'start_date': '2026-11-18', 'end_date': '2026-11-20',
+            'initial_restart_dir': tmp_path/'restart', 'cycle_workspace': tmp_path/'cycle',
+            'continuation_end': datetime(2026, 11, 20)}
+    with pytest.raises(ValueError, match='staged snapshot'):
+        runner.run(tmp_path, 2026, **args)
+    # Passing the modern handoff must reach the separate archive gate, even
+    # without the obsolete nrt_handoff_verified field. No simulation is run.
+    with pytest.raises(ValueError, match='Archive recovery acceptance'):
+        runner.run(tmp_path, 2026, forcing_root=tmp_path/'forcing', **args)
+    write_json(gate, {'status': 'passed', 'domain': domain, 'restart_equivalence': 'failed'})
+    with pytest.raises(ValueError, match='accepted handoff'):
+        runner.run(tmp_path, 2026, forcing_root=tmp_path/'forcing', **args)
+
+
+@pytest.mark.parametrize('accounting,expected', [
+    ('10|COMPLETED|0:0\n20|COMPLETED|0:0\n', []),
+    ('10|COMPLETED|0:0\n20|RUNNING|0:0\n', ['20']),
+    ('10|COMPLETED|0:0\n', ['20']),
+    ('', ['10', '20']),
+])
+def test_retire_successful_dependencies_only(monkeypatch, accounting, expected):
+    from hydro_ops.wrf_hydro.nrt_schedule import resolve_dependencies
+    monkeypatch.setattr('subprocess.check_output', lambda *a, **kw: accounting)
+    pending, evidence = resolve_dependencies(['10', '20'])
+    assert pending == expected
+    assert set(evidence) == {'10', '20'} - set(expected)
+
+
+@pytest.mark.parametrize('row', ['10|FAILED|1:0', '10|COMPLETED|1:0', '10|CANCELLED|0:0'])
+def test_failed_prerequisite_cannot_be_retired(monkeypatch, row):
+    from hydro_ops.wrf_hydro.nrt_schedule import resolve_dependencies
+    monkeypatch.setattr('subprocess.check_output', lambda *a, **kw: row)
+    with pytest.raises(ValueError, match='did not succeed'):
+        resolve_dependencies(['10'])
+
+
+def test_completed_dependencies_submit_without_expired_ids(tmp_path, monkeypatch):
+    ready(tmp_path, 'b120')
+    monkeypatch.setenv('SBATCH_DEPENDENCY', 'afterok:expired')
+    calls = []
+    def output(args, **kwargs):
+        if args[0] == 'squeue':
+            return ''
+        if args[0] == 'sacct':
+            return '10|COMPLETED|0:0\n20|COMPLETED|0:0\n'
+        calls.append(args)
+        assert not any(a.startswith('--dependency=') for a in args)
+        assert 'SBATCH_DEPENDENCY' not in kwargs['env']
+        return '30'
+    monkeypatch.setattr('subprocess.check_output', output)
+    result = submit_if_enabled(tmp_path, ['10', '20'], 'b120')
+    assert result['job_id'] == '30'
+    assert set(result['completed_dependencies']) == {'10', '20'}
+    assert len(calls) == 1

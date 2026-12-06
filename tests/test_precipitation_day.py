@@ -59,8 +59,9 @@ def test_six_hour_reconciliation_conserves_total_and_records_timing(tmp_path: Pa
 
 
 @pytest.mark.parametrize("exclude_cnrfc", [False, True])
+@pytest.mark.parametrize("scratch_optimized", [False, True])
 def test_daily_batch_applies_one_remap_and_writes_each_hour(
-    tmp_path: Path, monkeypatch, exclude_cnrfc
+    tmp_path: Path, monkeypatch, exclude_cnrfc, scratch_optimized
 ) -> None:
     start = datetime(2026, 1, 1, 0, tzinfo=UTC)
     valid_times = [start, start + timedelta(hours=1)]
@@ -105,12 +106,40 @@ def test_daily_batch_applies_one_remap_and_writes_each_hour(
         tmp_path / "output",
         validate_weights=False,
         cnrfc_mask_path=target if exclude_cnrfc else None,
+        scratch_optimized=scratch_optimized,
     )
     assert len(calls) == 1
     assert len(outputs) == 2
     with Dataset(outputs[1]) as data:
         np.testing.assert_allclose(data["RAINRATE"][0], np.array([[2, 3, 4], [5, 6, 7]]) / 3600)
         assert data.getncattr("precipitation_remap_mode") == "daily_batch"
+        assert ('lat' in data.variables) != scratch_optimized
+        assert data['RAINRATE'].filters()['zlib'] != scratch_optimized
         np.testing.assert_array_equal(data["precip_timing_source_id"][:], 0)
         if exclude_cnrfc:
             assert "otherwise retain non-Stage-IV composite" in data.cnrfc_stage4_policy
+
+
+def test_scratch_writer_preserves_values_and_masks(tmp_path):
+    from hydro_ops.forcing.precipitation import composite_precipitation
+    from hydro_ops.forcing.precipitation_hour import write_precipitation_output
+
+    active = np.array([[True, True, False]])
+    target = tmp_path/'grid.nc'
+    with Dataset(target, 'w') as ds:
+        ds.createDimension('y', 1)
+        ds.createDimension('x', 3)
+        for name, values in [('active_domain', active), ('lat', np.zeros((1, 3))),
+                             ('lon', np.zeros((1, 3)))]:
+            ds.createVariable(name, 'f4', ('y', 'x'))[:] = values
+    composite = composite_precipitation({'nldas2': np.array([[1.2, np.nan, 9.]])})
+    for fast in (False, True):
+        write_precipitation_output(composite, target, tmp_path/f'{fast}.nc',
+            valid_time=datetime(2003, 1, 1, tzinfo=UTC), source_files={}, quality_file=None,
+            mrms_quality_threshold=0.5, remap_grid_path=target,
+            grid_values=(active, None, None) if fast else None, scratch_output=fast)
+    with Dataset(tmp_path/'False.nc') as a, Dataset(tmp_path/'True.nc') as b:
+        for name in ('RAINRATE', 'precip_source_id', 'precip_confidence', 'precip_qc_flags',
+                     'precip_timing_source_id', 'time', 'time_bounds'):
+            np.testing.assert_array_equal(np.ma.getmaskarray(a[name][:]), np.ma.getmaskarray(b[name][:]))
+            np.testing.assert_array_equal(a[name][:].filled(), b[name][:].filled())

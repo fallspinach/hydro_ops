@@ -120,6 +120,8 @@ def test_enabled_hook_submits_once_and_defers_active_job(tmp_path, monkeypatch):
     assert submit_if_enabled(tmp_path, ['123'])['status'] == 'deferred_model_job_active'
 
     def submit(args, **kwargs):
+        if args[0] == 'sacct':
+            return ''
         calls.append(args)
         return '' if args[0] == 'squeue' else '456;cluster\n'
 

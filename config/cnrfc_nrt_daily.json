@@ -2,13 +2,16 @@
   "enabled": true,
   "rewind_days": 11,
   "catchup_acceptance": {
-    "report": "nwm/runs/cnrfc/nrt/cycles/job-5271018/cycle.json",
-    "job_id": "5271018",
-    "start": "2026-10-04 00:00:00",
-    "end": "2026-11-12 00:00:00"
+    "report": "nwm/runs/cnrfc/nrt/cycles/job-5670110/cycle.json",
+    "job_id": "5670110",
+    "start": "2026-11-18 00:00:00",
+    "end": "2026-12-04 00:00:00"
   },
-  "archive_gate": "nwm/status/cnrfc/grid-promotion/handoff-acceptance.json",
+  "archive_gate": "nwm/status/daily-recommission-20261204/cnrfc-handoff.json",
   "grid_version": "cnrfc_hu18_v1",
   "mask_sha256": "9ea3c1eac13b7eb6bae5594cd7b8f95e9fe2f56b1e16031b2d7f6900d0d7d79c",
-  "note": "Expanded grid promoted to canonical CNRFC; runtime migration gate blocks operations until synchronization, replay and audited retirement pass. Pinned forcing, rst_typ=1; retention remains plan-only."
+  "note": "Expanded grid promoted to canonical CNRFC; runtime migration gate blocks operations until synchronization, replay and audited retirement pass. Pinned forcing, rst_typ=1; retention remains plan-only.",
+  "canonical_handoff": "nwm/status/daily-recommission-20261204/cnrfc-handoff.json",
+  "mpi_ranks": 96,
+  "daily_acceptance": "nwm/runs/cnrfc/nrt/cycles/job-5670109/cycle.json"
 }

@@ -1,5 +1,60 @@
 # Web raster pilot publication
 
+## Climatology consumer cutover — December 1, 2026
+
+The maintained renderer now selects daily tile arrays **5566084 (CNRFC)** and
+**5566090 (UCRB)**, and monthly forcing tables **5566087/5566093**. Retro daily
+land-state inputs come from `aligned_fourfield_retro_v1`, matching the tables;
+monthly/full or partial-month model acceptance must cover each displayed day.
+NRT keeps its existing accepted archive and the existing model-history caveat;
+this change does not rerun models or certify unrepaired NRT history.
+
+An explicit full rebuild is required when climatology/static inputs or renderer
+code changes. `build_web_daily_collection.py --full-rebuild` renders every
+selected source, applies the pinned Mexico display exclusion and existing
+legends, and writes current processing provenance. Ordinary daily updates still
+reject changed static inputs; they cannot silently mix old/new climatologies.
+The render plan freezes the table IDs, source identities and model acceptance.
+
+`bin/rebuild_web_climatology.py` and `slurm/rebuild_web_climatology.sh` reuse
+these components for the cutover. Scope: the currently published October 1,
+2025–November 16, 2026 collection, both domains and all six variables. Gates:
+representative daily/monthly percentile render tasks; complete regenerated
+coverage with no loss of dates or Retro-to-NRT downgrade; existing PNG/grid/
+mask/checksum checks; then an incremental no-op check against the new collection.
+Only after those pass may `--publish` use the existing ordered Globus transport
+(payloads, metadata, catalog, HTTP verification and owned obsolete-file cleanup).
+The accepted deployment record then becomes the parent selected by daily cycles.
+No old scientific tables, model outputs or histories are deleted here.
+
+Initial cutover job **5573161** was cancelled during rendering, before any
+remote transfer. Replacement **5573226** (superseding pending 5573209) waits for successful forcing publication
+controller **5573170**, then rebuilds and deploys from the updated sources.
+This avoids publishing maps immediately superseded by the forcing repair. Regression: **1,328 passed, 5 skipped**, focused cutover/reuse tests,
+Ruff, shell syntax and diff checks passed. Submission evidence:
+`web/status/daily/climatology-cutover-20261201.json`.
+
+Rendering now uses the maintained bounded campaign controller: **32 independent
+shared-128 jobs × 8 CPUs = 256 render CPUs**, with 16 GB requested memory and
+16 GB scratch per one-hour child job. No job requests a whole node. The web
+coordinator requests 2 CPUs, 4 GB memory and 2 GB scratch (258 CPUs including
+coordination at peak); it allows six hours for the render campaign and up to
+two hours for transport within an 8h15 allocation. Representative daily/monthly
+percentile tasks must pass before other renders are released. Child receipts,
+code/source pins and per-task locks remain authoritative. At most two retries
+are permitted for recognized infrastructure failures; correctness failures are
+never automatically retried or waived. The rendering budget is selected with
+`--render-cpus` (64, 128 or 256), replacing the former local worker pool.
+
+Focused scheduler/render tests: 37 passed; Ruff, shell syntax and diff checks
+passed. The fourfold increase in render processes is a concurrency ceiling,
+not an assumed fourfold throughput gain; shared-storage I/O and queue availability
+still determine elapsed time. Completed render tasks and the deployment plan
+remain resumable. Keep cron/model scheduling unchanged. Evidence is saved under
+`web/work/climatology-cutover-20261201-post-forcing/`; do not declare old climatologies
+unreferenced until its cutover report says `passed` and `published`.
+
+
 Globus email policy: all repository transfer and remote-cleanup submissions,
 including commissioning tests, request failure notifications only
 (`notify_on_failed=true`, `notify_on_succeeded=false`,
@@ -993,3 +1048,65 @@ The daily launcher now uses the neutral job name `web-daily-full-history` rather
 than the outdated `plan-only` label. Logs remain `forcing/logs/web-daily-plan-JOBID.out`
 for continuity. Monitor the first normally scheduled cycle and require its own
 `live-acceptance.json`; the commissioning success does not stand in for it.
+
+## Accepted aligned NRT model refresh — December 2026
+
+The full climatology/Retro refresh completed and was published by the earlier
+cutover. After the four-domain aligned NRT model promotion and accepted November
+continuation, job **5622818** updates CNRFC/UCRB through November 17 using
+`web/work/aligned-nrt-model-refresh-20261203/`. Its parent is the accepted
+`climatology-cutover-20261201-post-forcing/publication` collection. The plan
+reuses 2,412 unchanged PNGs and renders 472 changed/new scientific sources
+(two variable images per source). Unchanged Retro images are retained.
+
+The existing cutover runner now accepts `--incremental` for an unchanged
+renderer/climatology plus job-specific upstream receipts. Ordinary source-change
+and no-loss checks remain active; the full-rebuild default remains required for
+changed rendering code or scientific tables. Representative changed model and
+monthly-forcing tasks are selected when present, without requiring an unchanged
+product to be rendered solely as a test. Rendering remains bounded to 256 CPUs,
+followed by local validation, reuse verification and ordered Globus publication.
+The accepted November model completion report is pinned as upstream evidence.
+No climatology rebuild or cron activation is part of this refresh.
+
+### Daily model handoff recommissioning (December 2026)
+
+The maintained daily model launcher now submits the existing raster publisher
+with exact CNRFC/UCRB model job IDs and the accepted aligned forcing campaign
+state. Publication waits for those model and forcing jobs; B120/Yampa outcomes
+do not block these two raster families. The input gate pins the completed
+campaign state, checks current daily forcing subset/source identities, and
+verifies each daily model file against its completed publication transaction.
+The older sync-report format remains available for historical commissioning
+requests; new cycles use the aligned campaign receipt.
+
+The existing incremental renderer and Globus deployment path are reused:
+unchanged PNGs are retained, new/revised PNGs are generated, payload transfer
+precedes metadata, and obsolete remote assets are cleaned only by the accepted
+deployment protocol. No model rerun is required for a web-only retry. A web
+submission failure is recorded separately from submitted model jobs.
+
+Bounded commissioning workspace: `web/work/daily-recommission-20261205/`.
+Live job **5670245** refreshes November 18–December 3 against accepted catch-ups
+5670110/5670112; the accepted web history already covers through November 17.
+Preflight passed for both domains and 37 upstream receipts. Focused checks:
+29 passed. The test uses 8 CPUs on `shared-128`, a two-hour ceiling, and no
+reservation. `config/web_daily.json` stays disabled during the trial. The existing
+`--activate-daily-after-success` gate enables routine publication only after
+successful rendering, acceptance, and live Globus publication; failures leave it
+disabled and preserve model outputs. Cron installation is unchanged: publication
+is a dependent stage of newly launched daily model cycles, not a separate clock.
+
+The first trial (5670245) was stopped before transfer when inspection identified
+a month-selection gap: a mid-month daily replay must still include a completed
+month's forcing maps. The incremental planner now selects complete overlapping
+months while trimming daily records to the model replay interval. This leaves
+the scientific renderer and climatology unchanged. The input gate also verifies
+and pins the corresponding monthly subset receipts. Replacement live trial
+**5670246** uses the same bounded interval, with 39 upstream receipts accepted.
+A regression test covers the mid-month selection; routine activation remains
+conditional on this replacement trial's successful live publication.
+
+The integration also updates the saved-schedule tests to reflect the authorized
+daily model activation (six-hourly remains forcing-only). Full regression suite:
+1,388 passed, 4 skipped. No scientific rendering or climatology settings changed.

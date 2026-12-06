@@ -21,8 +21,12 @@ from hydro_ops.wrf_hydro.climatology import percentile_rank
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--task', type=int, default=int(os.environ.get('SLURM_ARRAY_TASK_ID', '0')))
+    p.add_argument('--domain', choices=('cnrfc', 'ucrb'), required=True)
+    p.add_argument('--table-job', type=int, required=True)
     args = p.parse_args()
-    domain, job = [('cnrfc', 5263647), ('ucrb', 5263648)][args.task // 3]
+    domain, job = args.domain, args.table_job
+    if not 0 <= args.task < 3:
+        p.error('Map task must be 0, 1 or 2')
     key = ['201504', '202304', '202509'][args.task % 3]
     month = int(key[4:])
     root = Path(__file__).resolve().parents[1]

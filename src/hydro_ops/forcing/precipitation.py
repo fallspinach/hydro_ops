@@ -60,7 +60,8 @@ class CompositePrecipitation:
 
 
 def open_precipitation_candidate(
-    path: Path, product: str, *, valid_time: datetime | None = None
+    path: Path, product: str, *, valid_time: datetime | None = None,
+    source: xr.Dataset | None = None,
 ) -> xr.Dataset:
     """Open one native source as hour-ending accumulated depth or MRMS quality."""
     if product not in {*PRECIPITATION_VARIABLES, "mrms_quality"}:
@@ -70,7 +71,7 @@ def open_precipitation_candidate(
         if product in MRMS_VARIABLES
         else PRECIPITATION_VARIABLES[product]
     )
-    source = xr.open_dataset(path, mask_and_scale=True, decode_times=True)
+    source = xr.open_dataset(path, mask_and_scale=True, decode_times=True) if source is None else source
     if variable not in source:
         source.close()
         raise ValueError(f"{path} is missing {variable}")
