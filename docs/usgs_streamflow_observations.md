@@ -1,5 +1,182 @@
 # USGS daily streamflow inventory
 
+## Web publication pilot
+
+### Full-scale production publication
+
+The production destination is
+`https://cw3e.ucsd.edu/hydro/hydro_ops/observations/usgs/discharge/catalog.json`.
+This is separate from the reviewed v3 pilot; do not point readers to it until
+the deployment receipt reports `published`. The initial full export/transfer
+was submitted as job **5328252**, using eight workers and 16 allocated CPUs for
+7,495 mapped stations / 97,089,784 archived records at submission. The running
+weekly acquisition is not stopped: exports pin source inodes and verify them
+against the captured catalog checksums. A concurrent mismatch is retried in a
+later invocation, not silently read as a mixed snapshot.
+
+```bash
+source bin/project_environment.sh
+sbatch slurm/update_web_usgs.sh --publish --workers 8 \
+  --metadata-inventory observations/static/stations/usgs/streamflow/20261028T181712Z
+```
+
+`--publish` explicitly authorizes the production transfer; omit it to prepare
+only. The first publication requires every station to export successfully.
+Successful per-station exports survive a failed attempt and are reusable on
+retry. Later station-level failures retain the previously accepted history with
+an explicit stale warning. Unknown qualifier meanings, signed discharge,
+provider daily date labels and distinct series are preserved exactly as in v3.
+
+The production exporter uses a checksum/version-keyed per-station cache, so
+unchanged histories need no NetCDF decoding, CSV formatting or recompression.
+New local releases hardlink verified gzip payloads. The existing ordered Globus
+publisher transfers only files changed since the accepted remote deployment,
+verifies public HTTPS bytes before exposing metadata/catalog, and protects the
+destination with a persistent writer lock. No-change cycles perform no transfer.
+Globus emails remain failure-only. Stable remote paths replace prior contents;
+historical releases are not duplicated online. Pilot deletion remains separate.
+
+Operational artifacts:
+
+- `web/status/stations/usgs/progress.json`: finished/planned exports and errors.
+- `web/status/stations/usgs/pending.json`: resumable frozen release/deployment.
+- `web/status/stations/usgs/accepted.json`: accepted production release/cache pins.
+- `web/status/stations/usgs/latest.json`: publication or no-change verdict.
+- `web/work/deployments/<id>/`: ordered Globus phase and HTTPS acceptance receipts.
+- `web/publications/observations/usgs-discharge-<release>/`: complete web package.
+- `web/publications/observations/usgs-station-cache/`: internal immutable export
+  cache; never transfer this directory to the web server.
+
+**Daily automation is not enabled yet.** After the first full deployment, test
+an unchanged cycle and a real station revision, then attach publication to the
+existing daily CNRFC/UCRB-union and weekly remainder acquisition jobs. Use a
+receipt-gated follower rather than an independent clock time: daily publication
+does not mean downloading all CONUS stations every day. Failed acquisition
+stations must be identified as stale rather than represented as freshly updated.
+That acquisition-receipt integration is a remaining commissioning gate; the
+standalone builder currently exports the latest accepted local archive snapshot.
+
+### V3 label refinements
+
+Current local review package:
+`web/publications/observations/usgs-daily-pilot-20261115-v3/catalog.json`.
+Series labels explicitly identify daily discharge (`Daily Q`), including
+`Daily Q — Surface Velocity method`; the unchanged original description is
+available in `providerDescription` and `providerMetadata`. Short labels use
+`Primary · 1979–2026` rather than ordinal numbering that could imply ranking.
+Default-selection rules are unchanged, including explicit selection where
+multiple primary series exist. Unresolved qualifier definitions and their
+caveats remain unchanged; only authoritative evidence should resolve them.
+This remains a pilot, not an enabled operational publication.
+Job 5328250 passed export acceptance for 14 stations, 16 series and 172,421
+observations. All 14 gzip CSV files are byte-identical to v2; qualifier policy
+metadata is unchanged. The focused publisher tests passed (22 tests).
+
+V3 was uploaded at the user's request to
+`https://cw3e.ucsd.edu/hydro/hydro_ops/observations/pilots/usgs-daily-pilot-20261115-v3/catalog.json`.
+Payload, metadata and catalog transfers succeeded in order, with public HTTPS
+SHA-256 verification before advancing each phase. Deployment receipts are in
+`web/work/deployments/20261116T011119Z-abe6b7a4ef2b/`. Existing publications were
+untouched; no obsolete files were scheduled for deletion and no cron was enabled.
+Browser integration remains a separate web-map test.
+
+### V2 reader refinements
+
+Previous local review package:
+`web/publications/observations/usgs-daily-pilot-20261115-v2/catalog.json`.
+Job 5328244 passed in 14 seconds, retaining all 14 stations, 16 series and
+172,421 observations. Compressed histories total 6,405,269 bytes. No transfer,
+cron change, source-archive rewrite, or replacement of v1 was performed.
+
+- `qualifier` retains exact archive text. New `qualifier_codes` is always a
+  valid JSON array of strings, accompanied by `qualifier_parse_status`. The
+  33 legacy Python-list strings (7 ICE, 26 UNAVAIL) are normalized without
+  changing their raw fields or numerical values. Malformed text retains its
+  value eligibility but requires a warning; an empty normalized list is not
+  assurance that a record is unqualified.
+- `csv.columns` defines every column, string/numeric type, meaning, missing
+  representation and applicable units. IDs remain strings.
+- Quality metadata distinguishes approval, qualifier codes, archive value
+  statuses and display exclusions. ICE/ESTIMATED meanings have provider
+  documentation; other encountered codes explicitly remain unresolved rather
+  than receiving invented meanings or exclusion rules. Combinations retain
+  ordered components. Provisional values are not automatically excluded.
+- Series have concise labels/short labels using primary/alternative status,
+  provider descriptions where available, and actual coverage years/dates.
+- `--metadata-inventory` accepts a checksum-verified metadata inventory. All
+  16 series exactly match the accepted October 28 snapshot, so retrieval crawl
+  intervals are recorded. An unmatched series would report an unknown retrieval
+  time, never a guessed file mtime. Actual `series.coverage` is authoritative for
+  published rows; `providerMetadata.begin/end` remain separate snapshot fields.
+- The public project issue tracker is the processing/publication contact. The
+  [USGS reuse policy](https://www.usgs.gov/information-policies-and-instructions/copyrights-and-credits)
+  is cited with its third-party-material caveat. Planned daily/weekly refresh,
+  overwrite and client-cache policies are documented as **not yet enabled**;
+  server cache headers and hosted behavior still require validation.
+
+`daily/reference-records.json` adds actual multiple-series/default-selection
+cases, actual within-series gaps, and clearly synthetic leap-day/browser-zone,
+missing-day, malformed-qualifier and unknown-code examples. The reader must not
+fall back to the first series when no unique primary is available. The two
+multi-series stations retain their original selection behavior.
+
+### V1 baseline
+
+`bin/build_web_usgs_pilot.py` exports explicitly selected active station histories
+using the same gzip CSV + GeoJSON + JSON collection approach as CDEC. The initial
+local pilot is `web/publications/observations/usgs-daily-pilot-20261115-v1/`, with
+`catalog.json` as the entry point and `daily/collection.json` as the collection.
+Job 5326527 passed in eight seconds: 14 stations, 16 provider series, 172,421
+records, and 14 gzip CSVs (6,363,199 bytes versus 36,029,230 uncompressed bytes).
+It includes six sampled stations in each of CNRFC/UCRB plus both regional
+multiple-series stations, USGS-10254970 and USGS-11254000. Reference cases include
+approved/provisional, qualified, missing, zero and negative observations.
+
+Scientific/publication rules:
+
+- Daily mean discharge is parameter `00060`, statistic `00003`, in m³/s; retain
+  native ft³/s, raw values, observation IDs, qualifiers, approval and refresh fields.
+- Native `provider_date` is a date label, not a UTC instant. Preserve station
+  timezone/DST metadata without inventing historical offsets or daily UTC bounds.
+- One full-history gzip CSV per station, including all returned provider series.
+  Filter `time_series_id` before plotting. Metadata defaults to a primary series
+  only when exactly one returned series is marked primary. Otherwise require a
+  choice; never average, splice, or silently merge series.
+- Retain provisional/estimated and signed flows; distinguish missing and explicitly
+  invalid qualifiers. No zero-filling or interpolation. Break lines at absent
+  daily labels within each series, as well as explicit missing values.
+- Station IDs and supplied NWM reach IDs remain strings. Observed discharge may
+  be affected by regulation/diversions and is not CDEC naturalized flow.
+
+The [USGS daily schema](https://api.waterdata.usgs.gov/ogcapi/v1/collections/daily/schema?f=html)
+defines approval/qualifier fields and notes that `last_modified` does not
+necessarily mean a measurement changed. The
+[migration guide](https://api.waterdata.usgs.gov/docs/ogcapi/migration/)
+documents modern daily dates as ISO date strings. No UTC-day alignment is inferred.
+
+The pilot checks source/catalog hashes before and after export, verifies record
+counts and identity, rejects duplicate series/dates, validates SI conversion,
+round-trips gzip CSV records, and inventories all output bytes. Concurrent source
+changes fail acceptance rather than yielding a mixed snapshot. It reads existing
+station archives only; it does not download or change observations.
+
+Build another **new** local release on SLURM:
+
+```bash
+source bin/project_environment.sh
+sbatch slurm/build_web_usgs_pilot.sh \
+  --output web/publications/observations/usgs-daily-review-RELEASE \
+  --stations USGS-09010500 USGS-10254970 USGS-11254000
+```
+
+Remote transfer and web-reader acceptance remain separate gates. The reader must
+support date-only plotting and multiple series per station asset; this is not a
+claim that the current CDEC-specific adapter already does so. No USGS publication
+cron hook or live web transfer has been enabled. After pilot review, the proposed
+production root is `observations/usgs/discharge/`, with incremental publication
+following regional daily updates and remainder weekly updates. Membership/schema
+review and scoped update receipts must precede that integration.
+
 After the [common station collection](station_collection_operations.md)
 activation gate passes, use `bin/submit_station_updates.py --selection usgs`
 for routine updates. Legacy backfill writers are disabled; the inventory and
