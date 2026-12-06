@@ -9,6 +9,10 @@ of meteorological forcing; `nwm` owns WRF-Hydro/NWM domains, runs, state, and mo
 forcing product is immutable input to an NWM run and is referenced rather than copied.
 `observations/` owns provider observations and station metadata shared across
 all domains; model-specific comparisons live under `nwm/validation/`.
+`timeseries/` owns basin time series derived jointly from forcing and model
+outputs, with `static/<domain>/<collection>/` and
+`outputs/<domain>/<stream>/<collection>/` directories. See
+[basin time-series publication](basin_timeseries.md).
 
 For the current station collection layout, activation and update commands, use
 [station collection operations](station_collection_operations.md). The station

@@ -321,3 +321,137 @@ New experiments should record the Git revision, inputs/masks, dates, resources,
 isolated output root, acceptance criteria, and a current/superseded designation.
 Promote implementation and documentation explicitly after acceptance, rather
 than treating every saved pilot as another supported operational workflow.
+
+## December 6 operational web/basin cleanup
+
+The bounded plan and review are under
+`forcing/status/cleanup/operational-review-20261206/REVIEW.md`.
+The user authorized only the exact superseded web/basin payload ledger, not
+script deletion, remote deletion, or the separate old-model candidates.
+Execution preserves metadata and writes `RETIRED.json` on retired source roots.
+The shared web deployer rejects planning or resuming publication from a retired
+root (including its children), preventing stale export receipts from reviving
+removed payloads. Current accepted deployment sources remain protected.
+Use the plan's execution report/journal for completion evidence.
+
+### Model-reader cleanup and boundary-hour correction
+
+The maintained basin grid and routing readers now default to the accepted
+Retro rerun campaign and reject the old unqualified Retro root. Four historical
+launcher/pilot entry points are retired without removing shared helpers; see
+`docs/basin_timeseries.md` for maintained replacements.
+
+The April 18 CHRTOUT exception was a conservative cleanup-check artifact, not
+missing model coverage. The accepted Retro run includes its final 00 UTC record;
+NRT continues at 01 UTC. The boundary replacement check now compares actual
+hourly timestamps and requires each to lie in an accepted `(start, end]` interval.
+A file containing only the accepted final midnight does not require an additional
+full day of Retro simulation. The current hourly/day reductions remain unchanged.
+
+The refreshed model-only plan is under
+`nwm/status/cleanup/review-20261206/ready-plan/`. It retains all restarts, NRT,
+current rerun outputs and evidence. This is planning, not model deletion approval.
+
+## Pre-commit inventory — December 6, 2026
+
+The repository and freshly fetched `origin/main` both point to `b8465e3`
+(November 15); there are no committed-but-unpushed changes. The sibling bare
+mirror is at that same commit. The initial working inventory contains 77 modified
+tracked files and 230 new files under bin/slurm/src/tests/docs/config/cron.
+New production modules are not yet tracked, so committing only `git diff` would
+omit essential dependencies. Exact paths and hashes are recorded in
+`forcing/status/cleanup/precommit-review-20261206.json`; this is an inventory,
+not a stage allowlist. Refresh its hashes after further edits.
+
+Initial checks: all 208 changed/new Python files parse and pass Ruff, all 71
+changed/new shell scripts pass `bash -n`, and `git diff --check` passes. The
+latest complete regression run after reader cutover passed 1,407 tests with
+four skips. This evidence does not replace semantic review of the uncommitted
+scientific/operational changes. No new numerical campaign is required merely
+for preparing commits unless review discovers a specific correctness risk.
+
+Twenty-eight nonignored root-level process core dumps were found (approximately
+41.6 GB logical size). Ignore rules now exclude `/core` and `/core.[0-9]*`.
+Do not stage or read those binary memory images as project source. They have
+not been deleted. Runtime datasets, credentials, logs, executables and cleanup
+ledgers remain outside source commits.
+
+### Proposed review and commit sequence
+
+1. Aligned PRISM time windows and coupled forcing rebuild; Stage-IV mask caching;
+   campaign scheduling; daily, six-hourly and monthly forcing orchestration.
+   Keep scientific policy, accepted limitations, tests and required imported
+   historical-named helpers together.
+2. Repaired model campaigns, warm-start/daily scheduling, SLURM dependency
+   retirement, climatology reader cutover and their tests/configuration/docs.
+3. Basin grid/hourly-forcing/local-inflow archives, revision-aware extraction,
+   web collection/geometry publication, shared collection transactions,
+   retired historical entry points and publication cleanup safeguards.
+4. USGS station web publication, qualifiers/contract and associated validation.
+5. Remaining cross-project guidance, operational schedule integration and ignore
+   rules, with affected documentation assigned to its owning commit where
+   practical. Confirm both cron files agree; committing is not installation.
+
+These are provisional groups. Resolve cross-group imports before staging;
+merge groups if separation would create an incomplete checkout. In particular,
+production still imports some modules whose names contain pilot/benchmark/test.
+The four newly retired entry points retain shared helpers and must be included.
+
+### Remaining before committing
+
+- Review changed production paths for source selection/time windows, transaction
+  safety, acceptance gates and current scheduling/resource policy.
+- Check source/configuration for credentials and generated artifacts. References
+  to an external token file and public Globus collection IDs are not tokens.
+- Classify new experiment launchers as maintained, retained historical evidence,
+  or explicitly retired. Preserve untracked useful work before any deletion.
+- Reconcile current documentation and configuration notes with enabled operation;
+  retain campaign histories as history, not operational instructions. The new
+  repair chronicle is about 243 KB and should not be the sole operating guide.
+- Stage explicit dependency-complete file sets. Test the staged source snapshot,
+  not only the larger working tree, to detect omitted new modules.
+- Commit with outcome/validation notes. Push only when authorized using
+  `bin/push_repo.sh`, which updates the primary and one-way CW3E mirror.
+
+No commits, pushes, source-file deletions or operational changes were made as
+part of this inventory; only the core-dump ignore rule and this review record
+were added. The already approved model-data deletion proceeds independently.
+
+### Review outcome and commit preparation
+
+Targeted semantic review covered PRISM interval membership and coupled-field
+release authorization, Stage-IV exact-mask remapping fallback, bounded scheduler
+retry/acceptance behavior, stable PRISM preflight, source-built NRT acceptance,
+model dependency retirement and restart gates, atomic basin publication,
+ordered web deployment, and station snapshot/qualifier preservation. No new
+numerical-policy change was introduced for commit preparation. Accepted
+scientific limitations remain recorded in the repair documentation; passing
+regressions is not independent scientific validation.
+
+The four commit groups are basin archives/publication (including imported
+historical helpers), USGS station publication, coupled forcing/model operations,
+and shared project guidance. Forcing and model changes remain together because
+of their operational dependencies. Both cron files accompany those operations;
+this does not reinstall cron or change running jobs. New diagnostic and campaign
+scripts are retained as reproducibility tools, not promoted to routine entry
+points. Already retired basin pilots remain guarded. The initial core-dump
+ignore rule is included with the new basin-data ignore rule.
+
+Credential-pattern inspection of changed source/configuration found no matches;
+this is a targeted scan, not a guarantee about every possible secret format.
+The publication configs contain public collection identifiers and external token
+file references, not token contents. Runtime reports, datasets, executables,
+logs and crash dumps are excluded from the explicit source file lists.
+
+Before committing, export the proposed Git index into a source-only directory
+and run regressions there. This validates what will actually be committed,
+without relying on untracked helpers or operational datasets in the workspace.
+Preserve exact file lists and validation receipts in the ignored precommit review
+workspace. No cleanup job payload or runtime approval ledger belongs in Git.
+
+The complete proposed source-only index passed **1,407 tests, four skipped**
+(64.05 seconds). Its exact 307-file allowlist contains no runtime data. The staged
+whitespace check caught one extra blank line in a new test; it was corrected
+before snapshot validation. No scientific behavior changed during this review.
+The commit groups preserve required shared helpers and keep routine scripts
+separate from historical acceptance evidence.

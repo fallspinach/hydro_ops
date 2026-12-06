@@ -5,6 +5,59 @@ Use this file for durable project rules; consult the linked documents only when
 relevant to the task. Job IDs, coverage endpoints and benchmark results belong
 in status reports and campaign documentation, not here.
 
+## Complexity, priorities and completion
+
+Correct errors; do not make eliminating every imperfection a prerequisite for
+progress. Balance scientific/operational impact against immediate runtime,
+implementation effort, and long-term maintenance cost.
+
+- Classify findings before expanding work. Corruption, incorrect units/time
+  windows, missing required active-cell data and unsafe publication are release
+  blockers. Assess scientific discrepancies by frequency, area, duration and
+  basin/model impact, not the worst cell alone. Document accepted approximations
+  explicitly; do not disguise an unresolved error as an acceptable imperfection.
+- At the start of a repair, define its scope, acceptance checks, accepted
+  limitations, time/compute budget and stopping rule in the existing campaign
+  document. Once gates pass, proceed to a bounded release and scale up. Put
+  nonblocking discoveries in a backlog rather than extending the current campaign.
+  Reopen settled choices only with materially new evidence.
+- Plan acceptance before computation. Expand the requested interval into all
+  source hours, temporal halos, adjacent calendar days, summary intervals,
+  subsets and model handoff requirements using the same policies as execution.
+  Resolve missing inputs, boundary context and stale dependencies before their
+  expensive dependent stages start; use bounded acquisition/rebuild and recheck.
+  Inventory presence alone is not readiness. Freeze the accepted input snapshot,
+  reuse only identity-current accepted work, and keep final publication/model
+  checks. Do not discover foreseeable prerequisites only during finalization.
+  An unavailable preferred source may use an approved fallback; do not make NRT
+  wait for PRISM or MRMS Pass 2. Record genuine unresolvable blockers explicitly.
+- Validate in proportion to the change. Metadata-only edits need schema/payload
+  checks; numerical edits need representative scientific checks; publication
+  edits need transaction/retry checks. Reuse prior evidence when relevant code
+  and inputs are unchanged. Do not repeatedly launch full end-to-end campaigns
+  for unrelated patches or add tests without a specific risk they address.
+- Prefer one maintained production path, shared policy/configuration and explicit
+  workflow states with authoritative manifests. Reuse existing components before
+  adding scripts, options, wrappers, receipts or frameworks. Fix common causes
+  upstream instead of accumulating downstream exceptions.
+- Simplification is part of finishing a fix: consolidate successful experiments,
+  retire superseded entry points from operational use, and update current docs.
+  Preserve required evidence and obey deletion authorization; do not keep every
+  experiment as a permanent supported mode or introduce unrelated refactors.
+- Keep stages independently resumable so a failed subset, summary or publication
+  does not require repeating accepted numerical work. Use bounded retries and
+  clear failure reports, never retries that hide correctness failures.
+- Within an approved campaign, use acceptance-gated automatic progression rather
+  than requiring a new user prompt at every job or batch boundary. Keep scope,
+  resource ceilings, retries and stopping rules explicit. Continue independent
+  work after a failed branch; report completion or actionable exceptions.
+  Unknown software/scientific failures must not be silently retried or accepted.
+  Prefer the maintained [campaign controller](docs/forcing_campaign_controller.md)
+  and shared scheduler over new campaign-specific execution loops.
+- Every new complication must justify itself through meaningful scientific
+  benefit, operational safety or substantial time savings. When choosing between
+  approaches, explain that tradeoff and prefer the simplest adequate solution.
+
 ## Environment and checks
 
 Run commands from the project root. For Python tools and SLURM clients:
@@ -46,6 +99,10 @@ changes generally need link/path and diff checks, not production jobs.
   expected. Follow validated CPU/memory/scratch requests in the relevant runner.
   Use `/scratch/{SLURM_JOB_USER}/job_{SLURM_JOB_ID}` for temporary large files;
   request sufficient scratch and preserve accepted outputs/restarts before exit.
+- Prefer `shared-128` for single-node work that fits its resource limits.
+  `compute-128` allocates a whole node even for smaller CPU requests; use it
+  only when whole-node resources or isolation are justified. Keep memory and
+  scratch requests explicit and verify the actual allocation.
 - Keep cron on **one host only**. Saved schedules are in
   `cron/hydro_ops.crontab` and its `.in` relocation template. Update both for
   schedule changes; installation is separate and requires user authorization.
@@ -61,7 +118,8 @@ changes generally need link/path and diff checks, not production jobs.
 
 ## Layout and scientific invariants
 
-- The top-level subprojects are `forcing/`, `nwm/` and `observations/`; do not reintroduce old
+- The top-level subprojects include `forcing/`, `nwm/`, `observations/`, and
+  `timeseries/` (derived basin products; see [basin time series](docs/basin_timeseries.md)); do not reintroduce old
   `data/forcing/` or `outputs/forcing/nwm/` compatibility paths. See
   [project layout](docs/project_layout.md).
 - Shared observations are stored once by provider/station, retaining raw values,
