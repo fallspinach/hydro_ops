@@ -16,6 +16,7 @@ forcing/**
 nwm/**
 !nwm/**/
 !nwm/**/.gitkeep
+/timeseries/
 
 # Observation downloads and generated metadata inventories
 /web/publications/
@@ -49,3 +50,7 @@ __pycache__/
 .conda/
 env/
 *.egg-info/
+
+# Process crash dumps can contain runtime memory and must never be committed.
+/core
+/core.[0-9]*

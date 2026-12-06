@@ -1,0 +1,17 @@
+{
+  "enabled": true,
+  "domain": "cnrfc",
+  "stream": "nrt",
+  "product": "gridded_basin_statistics_routing_and_hourly_forcing",
+  "combined": {
+    "acceptance_job": "5674125",
+    "acceptance_report": "timeseries/work/cnrfc-combined-5674125/cycle.json",
+    "test_report": "timeseries/work/routing-incremental-test-5344458/report.json"
+  },
+  "hourly_forcing": {
+    "enabled": true,
+    "test_report": "timeseries/work/hourly-forcing-update-test-5353569/report.json",
+    "preservation_report": "timeseries/work/routing-preservation-test-5353569/report.json"
+  },
+  "note": "After successful CNRFC model execution, refresh gridded statistics, routing and hourly forcing, then publish atomically. Combined and hourly replay/preservation gates must pass. Full Retro/NRT hourly history stays internal; web publication combines streams with hourly coverage from 2025-10-01, daily coverage from 2015-10-01, and complete monthly history. Existing queued jobs are unchanged."
+}

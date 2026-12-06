@@ -210,3 +210,23 @@ def test_incremental_transfer_only_changed_paths(setup):
         state = step(second)
     assert state['phase'] == 'published'
     assert all([r['destination_path'] for r in c['DATA']] == ['/web/metadata.json'] for c in client.calls[count:])
+
+
+@pytest.mark.parametrize('parent_marker', [False, True])
+def test_retired_publication_cannot_be_replanned_or_resumed(setup, parent_marker):
+    from hydro_ops.web.publication import require_live_source
+    # Independently check parent retirement as well as the leaf export marker.
+    root, config, client, planner, _step = setup
+    plan = planner(1)
+    folder = root/'g1'
+    inventory = json.loads(plan.read_text())['inventory']
+    target = folder.parent if parent_marker else folder
+    atomic_json(target/'RETIRED.json', {'status': 'retired'})
+    with pytest.raises(ValueError, match='retired'):
+        require_live_source(root, folder)
+    with pytest.raises(ValueError, match='retired'):
+        prepare(root, folder, inventory, config)
+    client = Client(root)
+    with pytest.raises(ValueError, match='retired'):
+        advance(root, plan, client, enabled=True)
+    assert not client.calls

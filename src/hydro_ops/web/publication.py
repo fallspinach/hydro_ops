@@ -12,6 +12,17 @@ import requests
 from .globus_transfer import atomic_json, child_path, digest, lock, source_path
 
 
+def require_live_source(project, folder):
+    """Do not revive exports whose payloads were explicitly retired by cleanup."""
+    project, folder = Path(project).resolve(), Path(folder).resolve()
+    folder.relative_to(project)
+    for parent in (folder, *folder.parents):
+        if (parent/'RETIRED.json').exists():
+            raise ValueError('Publication source retired by approved cleanup')
+        if parent == project:
+            break
+
+
 def relative(value):
     # Restrict names to portable web paths, excluding URL queries, globs and escapes.
     if not re.fullmatch(r'[A-Za-z0-9_./-]+', value) or any(
@@ -94,6 +105,7 @@ def destination_key(config):
 def prepare(project, folder, inventory, config, *, incremental=False):
     """Read-only remote planning; predecessor comes only from accepted local receipts."""
     project, folder = Path(project).resolve(), Path(folder).resolve()
+    require_live_source(project, folder)
     validate_inventory(inventory)
     folder.relative_to(project)
     key = destination_key(config)
@@ -130,6 +142,7 @@ def validate(project, path):
     state = json.loads(path.with_name('state.json').read_text())
     if plan['schema'] != 'hydro_ops_deployment_v1' or digest(path) != state['plan_sha256']:
         raise ValueError('Frozen deployment plan changed')
+    require_live_source(project, Path(project)/plan['source'])
     validate_inventory(plan['inventory'])
     if 'changed_paths' in plan:
         names = {r['path'] for r in plan['inventory']['files']}
